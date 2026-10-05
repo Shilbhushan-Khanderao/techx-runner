@@ -1,0 +1,43 @@
+import { describe, it, expect } from 'vitest';
+import { detectCompilers } from '../compiler-discovery.mjs';
+
+describe('Flexible Compiler Discovery Engine (D-01, JUDGE-09)', () => {
+  it('probes host environment and returns structured compiler matrix', async () => {
+    const result = await detectCompilers();
+    expect(result).toBeDefined();
+    expect(result.platform).toBe(process.platform);
+    expect(result.compilers).toBeDefined();
+    expect(result.compilers.java).toBeDefined();
+    expect(result.compilers.cpp).toBeDefined();
+  });
+
+  it('detects Java compiler if present on host system', async () => {
+    const result = await detectCompilers();
+    if (result.compilers.java.available) {
+      expect(result.compilers.java.binaryPath).toMatch(/javac/);
+      expect(result.compilers.java.version).toBeTruthy();
+      expect(result.compilers.java.runtimePath).toMatch(/java/);
+    } else {
+      expect(result.compilers.java.error).toBeTruthy();
+    }
+  });
+
+  it('detects C++ compiler and selected standard flag if present', async () => {
+    const result = await detectCompilers();
+    if (result.compilers.cpp.available) {
+      expect(result.compilers.cpp.binaryPath).toMatch(/g\+\+|clang\+\+|c\+\+|cl/);
+      expect(result.compilers.cpp.standard).toMatch(/-std=c\+\+(20|17|14|11)/);
+    } else {
+      expect(result.compilers.cpp.error).toBeTruthy();
+    }
+  });
+
+  it('respects custom binary override options', async () => {
+    const customResult = await detectCompilers({
+      customJava: '/non/existent/javac',
+      customCpp: '/non/existent/g++'
+    });
+    // Non-existent paths fall back or report unavailable
+    expect(customResult).toBeDefined();
+  });
+});

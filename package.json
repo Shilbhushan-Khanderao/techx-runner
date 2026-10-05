@@ -1,0 +1,48 @@
+{
+  "name": "techx-runner",
+  "version": "0.3.0",
+  "description": "Tiny local bridge that compiles and runs Java and C++ for browser-based judges. Listens on 127.0.0.1 only.",
+  "type": "module",
+  "main": "./techx-runner.mjs",
+  "exports": {
+    ".": "./techx-runner.mjs",
+    "./techx-runner.mjs": "./techx-runner.mjs",
+    "./compiler-discovery.mjs": "./compiler-discovery.mjs",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "techx-runner": "cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "install.mjs",
+    "techx-runner.mjs",
+    "compiler-discovery.mjs",
+    "compiler-support.json",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "vitest run"
+  },
+  "keywords": ["online-judge", "code-runner", "java", "cpp", "localhost", "compiler", "dsa", "techx"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Shilbhushan-Khanderao/techx-runner.git"
+  },
+  "homepage": "https://github.com/Shilbhushan-Khanderao/techx-runner#readme",
+  "bugs": {
+    "url": "https://github.com/Shilbhushan-Khanderao/techx-runner/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
+}

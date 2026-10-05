@@ -1,0 +1,18 @@
+{
+  "_howToUpdate": "Single source of truth for which compilers TechX accepts. When a new JDK/GCC/Clang major ships: install it, run `npm run compilers:check` and the sample + verifier tests, then add the major to `tested`. Below `min` = refused with an install hint. Above the highest tested = allowed with a warning. java.release = the JDK major the verifier runs; newer student JDKs compile with --release <it> so they see the verifier's errors. Change it together with the verifier image. Verifier server should stay on a `tested` version.",
+  "reviewedOn": "2026-10-01",
+  "java": {
+    "min": 11,
+    "release": 21,
+    "tested": [11, 17, 21],
+    "installHint": "Install JDK 17 or 21 (e.g. Eclipse Temurin) and restart the runner."
+  },
+  "cpp": {
+    "gcc": { "min": 9, "tested": [9, 10, 11, 12, 13, 14, 15, 16] },
+    "clang": { "min": 10, "tested": [10, 11, 12, 13, 14, 15, 16, 17, 18] },
+    "appleClang": { "min": 12, "tested": [12, 13, 14, 15, 16, 17] },
+    "unsupportedFlavors": ["msvc", "unknown"],
+    "standards": ["-std=c++20", "-std=c++17", "-std=c++14"],
+    "installHint": "Install g++ 11+ (Linux: build-essential; macOS: xcode-select --install; Windows: MSYS2 MinGW-w64 or WinLibs) and restart the runner."
+  }
+}

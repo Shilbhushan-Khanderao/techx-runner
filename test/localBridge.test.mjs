@@ -1,0 +1,336 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import http from 'node:http';
+import { startServer, javaEntryPoint, javacArgs, runTimeLimit, RUNNER_VERSION } from '../techx-runner.mjs';
+import { windowsCommand, systemdUnits, launchdPlist } from '../install.mjs';
+const DEFAULT_STARTER_CODE = {
+  java: `import java.util.*;
+import java.io.*;
+
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Scanner scanner = new Scanner(System.in);
+        // Write your code here
+    }
+}`,
+};
+
+const TEST_PORT = 7399;
+const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
+
+describe('Local Student Execution Bridge (D-02, JUDGE-09)', () => {
+  let server;
+
+  // CI runners are slow and run many test files at once: compiler discovery can take a while
+  beforeAll(async () => {
+    server = await startServer(TEST_PORT);
+    await fetch(`${BASE_URL}/health`); // warm the compiler cache
+  }, 120000);
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+
+  it('GET /health returns compiler capability matrix', async () => {
+    const res = await fetch(`${BASE_URL}/health`);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('ok');
+    expect(data.compilers).toBeDefined();
+    expect(data.compilers.java).toBeDefined();
+    expect(data.compilers.cpp).toBeDefined();
+  });
+
+  it('POST /run compiles and runs a valid C++ program', async () => {
+    const cppCode = `
+#include <iostream>
+using namespace std;
+int main() {
+    int a, b;
+    if (cin >> a >> b) {
+        cout << (a + b) << endl;
+    }
+    return 0;
+}
+    `;
+
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'cpp',
+        code: cppCode,
+        input: '15 25\n'
+      })
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('accepted');
+    expect(data.stdout.trim()).toBe('40');
+    expect(data.exitCode).toBe(0);
+  });
+
+  it('POST /run compiles and runs a valid Java program', async () => {
+    const javaCode = `
+import java.util.Scanner;
+public class Solution {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        if (sc.hasNextInt()) {
+            int a = sc.nextInt();
+            int b = sc.nextInt();
+            System.out.println(a * b);
+        }
+    }
+}
+    `;
+
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'java',
+        code: javaCode,
+        input: '6 7\n'
+      })
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('accepted');
+    expect(data.stdout.trim()).toBe('42');
+    expect(data.exitCode).toBe(0);
+  });
+
+  it('POST /run catches C++ syntax error and returns compilation_error', async () => {
+    const badCode = `
+#include <iostream>
+int main() {
+    broken_identifier_without_semicolon
+    return 0;
+}
+    `;
+
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'cpp',
+        code: badCode,
+        input: ''
+      })
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('compilation_error');
+    expect(data.stderr).toContain('error');
+    expect(data.exitCode).not.toBe(0);
+  });
+
+  it('POST /run detects infinite loop and terminates with time_limit_exceeded', async () => {
+    const loopCode = `
+#include <iostream>
+int main() {
+    while (true) {}
+    return 0;
+}
+    `;
+
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'cpp',
+        code: loopCode,
+        input: '',
+        timeLimitMs: 500 // Fast 500ms timeout for test
+      })
+    });
+
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.status).toBe('time_limit_exceeded');
+    expect(data.stderr).toContain('Time Limit Exceeded');
+  }, 10000);
+
+  it('rejects /run from a foreign web origin before executing anything (drive-by RCE guard)', async () => {
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', Origin: 'https://evil.example' },
+      body: JSON.stringify({ language: 'cpp', code: 'int main(){return 0;}' })
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('allows the TechX origin and echoes it (no wildcard)', async () => {
+    const res = await fetch(`${BASE_URL}/health`, { headers: { Origin: 'http://localhost:5173' } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+  });
+
+  it('rejects a spoofed Host header such as localhost.evil.com', async () => {
+    const status = await new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: TEST_PORT, path: '/health', headers: { Host: 'localhost.evil.com' } },
+        (res) => { res.resume(); resolve(res.statusCode ?? 0); }
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(status).toBe(403);
+  });
+
+  it('POST /run compiles the default Java template (public class Main)', async () => {
+    const res = await fetch(`${BASE_URL}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: 'java', code: DEFAULT_STARTER_CODE.java.replace('// Write your code here', 'System.out.println(scanner.nextInt() + 1);'), input: '41\n' })
+    });
+    const data = await res.json();
+    expect(data.status).toBe('accepted');
+    expect(data.stdout.trim()).toBe('42');
+  });
+
+  it('POST /judge compiles once and returns one output per input', async () => {
+    const res = await fetch(`${BASE_URL}/judge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'java',
+        code: 'package com.student;\nimport java.util.*;\nclass Main { public static void main(String[] a) { Scanner s = new Scanner(System.in); System.out.println(s.nextInt() * 2); } }',
+        inputs: ['1\n', '2\n', '3\n']
+      })
+    });
+    const data = await res.json();
+    expect(data.status).toBe('completed');
+    expect(data.outputs.map((o) => o.trim())).toEqual(['2', '4', '6']);
+    expect(data.failedIndex).toBeNull();
+  });
+
+  it('POST /judge stops at the first runtime error and reports its index', async () => {
+    const res = await fetch(`${BASE_URL}/judge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        language: 'cpp',
+        code: '#include <iostream>\nint main(){ int n; std::cin >> n; if (n == 2) return 3; std::cout << n; }',
+        inputs: ['1', '2', '3']
+      })
+    });
+    const data = await res.json();
+    expect(data.status).toBe('runtime_error');
+    expect(data.failedIndex).toBe(1);
+    expect(data.outputs).toHaveLength(2);
+  });
+
+  it('POST /judge retries a timed-out test once, so a start-up spike is not a TLE', async () => {
+    // Slow only on its first run: leaves a marker file in the run directory, then sleeps past the limit
+    const code = '#include <fstream>\n#include <iostream>\nint main(){ if (std::ifstream("ran")) { std::cout << "ok"; return 0; } std::ofstream("ran") << 1; for (volatile long i = 0; ; i++) {} }';
+    const res = await fetch(`${BASE_URL}/judge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: 'cpp', code, inputs: [''], timeLimitMs: 1000 })
+    });
+    const data = await res.json();
+    expect(data.status).toBe('completed');
+    expect(data.outputs).toEqual(['ok']);
+  }, 30_000);
+
+  it('POST /judge survives a program that ignores a large stdin (EPIPE)', async () => {
+    const res = await fetch(`${BASE_URL}/judge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: 'cpp', code: 'int main(){ return 0; }', inputs: ['x'.repeat(200 * 1024)] })
+    });
+    expect((await res.json()).status).toBe('completed');
+    expect((await fetch(`${BASE_URL}/health`)).status).toBe(200);
+  });
+
+  it('POST /judge rejects missing or oversized input lists', async () => {
+    for (const inputs of [undefined, [], Array(51).fill(''), [1]]) {
+      const res = await fetch(`${BASE_URL}/judge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ language: 'cpp', code: 'int main(){}', inputs })
+      });
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('GET /health reports the runner version', async () => {
+    const data = await (await fetch(`${BASE_URL}/health`)).json();
+    expect(data.version).toBe(RUNNER_VERSION);
+  });
+});
+
+describe('Java entry point and flags', () => {
+  it('names the file after the public class and runs the class that has main()', () => {
+    expect(javaEntryPoint('public class Main { public static void main(String[] a) {} }')).toEqual({ fileName: 'Main.java', mainClass: 'Main' });
+    expect(javaEntryPoint('final public class Solution { static public void main(String... a) {} }')).toEqual({ fileName: 'Solution.java', mainClass: 'Solution' });
+    // no public class: helper class first, main in the second one
+    expect(javaEntryPoint('class Node { int v; }\nclass Runner { public static void main(String[] a) {} }')).toEqual({ fileName: 'Runner.java', mainClass: 'Runner' });
+    // nested classes before main do not steal it
+    expect(javaEntryPoint('public class Main { static class Pair { } public static void main(String[] a) {} }').mainClass).toBe('Main');
+  });
+
+  it('ignores class names inside comments and strings, and keeps the package', () => {
+    const code = '// public class Fake {}\n/* class Other { void main( */\npackage a.b;\npublic class Real { String s = "class Str { void main("; public static void main(String[] x) {} }';
+    expect(javaEntryPoint(code)).toEqual({ fileName: 'Real.java', mainClass: 'a.b.Real' });
+  });
+
+  it('falls back to Main when nothing is declared', () => {
+    expect(javaEntryPoint('')).toEqual({ fileName: 'Main.java', mainClass: 'Main' });
+  });
+
+  it('compiles with --release 21 only when the JDK is newer than the verifier', () => {
+    expect(javacArgs({ major: 25 }, 'Main.java')).toEqual(expect.arrayContaining(['--release', '21']));
+    expect(javacArgs({ major: 21 }, 'Main.java')).not.toContain('--release');
+    expect(javacArgs({ major: 17 }, 'Main.java')).not.toContain('--release');
+  });
+
+  it('gives Java twice the time limit and clamps it', () => {
+    expect(runTimeLimit('cpp', 1000)).toBe(1000);
+    expect(runTimeLimit('java', 1000)).toBe(2000);
+    expect(runTimeLimit('cpp', undefined)).toBe(2000);
+    expect(runTimeLimit('java', 60000)).toBe(20000);
+  });
+});
+
+describe('On-demand start and idle exit', () => {
+  it('emits idle after the idle time with no requests, then can be closed', async () => {
+    const server = await startServer(7398, { idleExitMs: 300 });
+    const started = Date.now();
+    await new Promise((resolve) => server.once('idle', resolve));
+    expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+
+  it('rejects with EADDRINUSE when a runner already owns the port', async () => {
+    const first = await startServer(7397);
+    await expect(startServer(7397)).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    await new Promise((resolve) => first.close(() => resolve()));
+  });
+
+  it('builds a Windows link command that survives paths with spaces', () => {
+    const command = windowsCommand('C:\\Program Files\\nodejs\\node.exe', 'C:\\Users\\A B\\cli.mjs');
+    expect(command).toMatch(/^"[^"]+conhost\.exe" --headless /);
+    expect(command.endsWith(' "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\A B\\cli.mjs" --idle-exit 15')).toBe(true);
+  });
+
+  it('builds systemd units that listen on loopback and keep PATH', () => {
+    const units = systemdUnits('/usr/bin/node', '/opt/tx/cli.mjs', { PATH: '/usr/bin:/home/a/100%/bin', JAVA_HOME: '/jdk' });
+    expect(units['techx-runner.socket']).toContain('ListenStream=127.0.0.1:7324');
+    expect(units['techx-runner.service']).toContain('ExecStart="/usr/bin/node" "/opt/tx/cli.mjs" --idle-exit 15');
+    expect(units['techx-runner.service']).toContain('Environment="PATH=/usr/bin:/home/a/100%%/bin"');
+    expect(units['techx-runner.service']).toContain('Environment="JAVA_HOME=/jdk"');
+  });
+
+  it('builds a LaunchAgent plist with escaped values', () => {
+    const plist = launchdPlist('/usr/local/bin/node', '/Users/a&b/cli.mjs', { PATH: '/usr/bin' });
+    expect(plist).toContain('<string>/Users/a&amp;b/cli.mjs</string>');
+    expect(plist).toContain('<key>RunAtLoad</key><true/>');
+    expect(plist).not.toContain('JAVA_HOME');
+  });
+});
