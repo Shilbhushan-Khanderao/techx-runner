@@ -33,7 +33,7 @@ Mitigations, all in `techx-runner.mjs`:
 - **Origin allow-list.** If a request carries an `Origin` header (browsers send it on cross-site requests) and it is not on the list, it is refused with 403 *before any work is done*, so a "simple" cross-site POST cannot execute code even though CORS would hide its response. Requests with no `Origin` (curl, the campus verifier) are accepted: the runner trusts the local user, not other websites.
 - **No CORS wildcard.** `Access-Control-Allow-Origin` echoes the single allowed origin (with `Vary: Origin`); it is never `*`. `Access-Control-Allow-Private-Network: true` is sent only for allowed origins.
 - **Serialized runs.** One compile/run executes at a time, so a double-click cannot start two JVMs.
-- **Limits.** Request body 512 KB; 1 to 50 string inputs per `/judge`; 1 MB of stdout/stderr per run (shared across the inputs of a `/judge`, minimum 64 KB each); per-input time limit clamped to 10 s (Java gets 2x because JVM start counts); compile timeout 20 s.
+- **Limits.** Request body 512 KB; 1 to 50 string inputs per `/judge`; 1 MB of stdout/stderr per run (shared across the inputs of a `/judge`, minimum 64 KB each); per-input time limit clamped to 10 s (Java gets 2x because JVM start counts); compile timeout 30 s.
 - **Process-tree kill.** On timeout the child and everything it spawned are killed (`taskkill /pid <pid> /T /F` on Windows, `kill(-pid)` on the process group elsewhere).
 - **Temp directory per request**, deleted afterwards.
 
