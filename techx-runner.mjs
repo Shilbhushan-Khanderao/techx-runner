@@ -79,12 +79,15 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
     // Unhandled, that 'error' event would crash the whole runner.
     child.stdin.on('error', () => {});
     child.stdin.end(input || undefined);
+    // Decode as one stream: a multi-byte character split across two 64 KB chunks must not become U+FFFD
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
 
     child.stdout.on('data', (data) => {
-      if (stdoutBuffer.length < maxOutputBytes) stdoutBuffer += data.toString('utf8');
+      if (stdoutBuffer.length < maxOutputBytes) stdoutBuffer += data;
     });
     child.stderr.on('data', (data) => {
-      if (stderrBuffer.length < maxOutputBytes) stderrBuffer += data.toString('utf8');
+      if (stderrBuffer.length < maxOutputBytes) stderrBuffer += data;
     });
 
     child.on('close', (code) => {
@@ -218,11 +221,8 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
     }
     return result('completed', { outputs, maxDurationMs, stderr: last.stderr });
   } finally {
-    try {
-      fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // ignore temp dir cleanup errors (Windows can hold a just-killed .exe briefly)
-    }
+    // Windows can hold a just-killed .exe for a moment: retry in the background instead of leaving the folder behind
+    fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
   }
 }
 
@@ -293,13 +293,19 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
 
     if (req.method === 'GET' && parsedUrl.pathname === '/health') {
       // ?refresh=1 re-probes, so a JDK installed after the runner started is picked up
-      const compilers = await getCompilers(parsedUrl.searchParams.get('refresh') === '1');
-      return sendJson(200, { status: 'ok', version: RUNNER_VERSION, platform: process.platform, arch: process.arch, compilers });
+      try {
+        const compilers = await getCompilers(parsedUrl.searchParams.get('refresh') === '1');
+        return sendJson(200, { status: 'ok', version: RUNNER_VERSION, platform: process.platform, arch: process.arch, compilers });
+      } catch (err) {
+        // Unhandled, this rejection would end the whole runner process
+        return sendJson(500, { error: `Compiler discovery failed: ${err.message}` });
+      }
     }
 
     const route = req.method === 'POST' && (parsedUrl.pathname === '/run' || parsedUrl.pathname === '/judge') ? parsedUrl.pathname : null;
     if (route) {
       let body = '';
+      req.setEncoding('utf8'); // see runProcess: decode across chunk boundaries
       req.on('data', (chunk) => {
         body += chunk;
         if (body.length > MAX_BODY_BYTES) {

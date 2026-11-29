@@ -1,6 +1,6 @@
 {
   "name": "techx-runner",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Tiny local bridge that compiles and runs Java and C++ for browser-based judges. Listens on 127.0.0.1 only.",
   "type": "module",
   "main": "./techx-runner.mjs",
@@ -25,7 +25,16 @@
   "scripts": {
     "test": "vitest run"
   },
-  "keywords": ["online-judge", "code-runner", "java", "cpp", "localhost", "compiler", "dsa", "techx"],
+  "keywords": [
+    "online-judge",
+    "code-runner",
+    "java",
+    "cpp",
+    "localhost",
+    "compiler",
+    "dsa",
+    "techx"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Shilbhushan-Khanderao/techx-runner.git"

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execFile, execSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
@@ -74,6 +74,7 @@ function findExecutable(binaryName) {
   if (isWindows) {
     const commonWinDirs = [
       'C:\\MinGW\\bin',
+      'C:\\msys64\\ucrt64\\bin', // the MSYS2 toolchain TechX's install steps use
       'C:\\msys64\\mingw64\\bin',
       'C:\\Program Files\\LLVM\\bin',
       'C:\\Program Files\\Java'
@@ -204,8 +205,11 @@ const PROBE_SOURCE = `#include <iostream>
 int main(){ std::vector<std::string> v{"ok"}; std::cout << v[0]; return 0; }
 `;
 
-/** Highest standard in the policy list that compiles AND runs a real program on this compiler. */
-function negotiateStandard(cppPath, customFlags) {
+/**
+ * Highest standard in the policy list that compiles AND runs a real program on this compiler.
+ * Async: a cold g++ takes seconds, and the runner must keep answering (and timing student runs) meanwhile.
+ */
+async function negotiateStandard(cppPath, customFlags) {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'techx-probe-'));
   const testFile = path.join(tempDir, 'probe.cpp');
   const outFile = path.join(tempDir, process.platform === 'win32' ? 'probe.exe' : 'probe');
@@ -213,15 +217,15 @@ function negotiateStandard(cppPath, customFlags) {
   try {
     for (const std of customFlags ? [customFlags] : POLICY.cpp.standards) {
       try {
-        execSync(`"${cppPath}" ${std} "${testFile}" -o "${outFile}"`, { stdio: 'ignore', timeout: 15000 });
-        if (execSync(`"${outFile}"`, { timeout: 5000 }).toString() === 'ok') return std;
+        await execFileAsync(cppPath, [...std.split(/\s+/).filter(Boolean), testFile, '-o', outFile], { timeout: 15000, windowsHide: true });
+        if ((await execFileAsync(outFile, [], { timeout: 5000, windowsHide: true })).stdout === 'ok') return std;
       } catch {
         // try next standard
       }
     }
     return null;
   } finally {
-    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    fs.promises.rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {});
   }
 }
 
@@ -273,7 +277,7 @@ async function probeCpp(customCpp, customFlags) {
     return { available: false, ...first, standard: null, id: null, error: `${first.warnings[0]} ${POLICY.cpp.installHint}` };
   }
   for (const c of usable) {
-    const standard = negotiateStandard(c.binaryPath, customFlags);
+    const standard = await negotiateStandard(c.binaryPath, customFlags);
     if (standard) {
       return { available: true, ...c, standard, id: `${c.flavor} ${c.version} ${standard}`, error: null };
     }

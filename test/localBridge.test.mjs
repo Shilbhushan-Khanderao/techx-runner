@@ -334,3 +334,52 @@ describe('On-demand start and idle exit', () => {
     expect(plist).not.toContain('JAVA_HOME');
   });
 });
+
+describe('0.3.1 fixes', () => {
+  const PORT = 7395;
+  const URL_ = `http://127.0.0.1:${PORT}`;
+  let server;
+  beforeAll(async () => {
+    server = await startServer(PORT);
+    await fetch(`${URL_}/health`);
+  }, 120000);
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+  const run = (code, input = '') =>
+    fetch(`${URL_}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: 'cpp', code, input }) }).then((r) => r.json());
+  const euros = '€'.repeat(25000); // 75,000 bytes: spans 64 KB chunk boundaries
+
+  it('keeps multi-byte characters intact in large source code, stdin and output', async () => {
+    for (const shift of ['', ' ', '  ']) {
+      const src = await run(`${shift}#include <cstdio>\n#include <cstring>\nconst char* s="${euros}";int main(){ printf("%zu", strlen(s)); }\n`);
+      expect(src.stdout).toBe('75000');
+    }
+    const stdin = await run('#include <iostream>\n#include <string>\nint main(){ std::string s,t; while(std::cin>>t) s+=t; std::cout<<s.size(); }\n', euros);
+    expect(stdin.stdout).toBe('75000');
+    const out = await run('#include <cstdio>\nint main(){ for(int i=0;i<25000;i++) fputs("\\u20ac", stdout); }\n');
+    expect(out.stdout).toBe(euros);
+  }, 60000);
+
+  it('answers 500 instead of crashing when compiler discovery fails', async () => {
+    const saved = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+    process.env.TMPDIR = process.env.TEMP = process.env.TMP = '/nonexistent-techx-tmp';
+    try {
+      const res = await fetch(`${URL_}/health?refresh=1`);
+      expect(res.status).toBe(500);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    expect((await fetch(`${URL_}/health?refresh=1`)).status).toBe(200);
+  }, 60000);
+
+  it('keeps serving requests while compilers are re-probed', async () => {
+    let maxStall = 0;
+    let last = Date.now();
+    const timer = setInterval(() => { const now = Date.now(); maxStall = Math.max(maxStall, now - last); last = now; }, 5);
+    await fetch(`${URL_}/health?refresh=1`);
+    clearInterval(timer);
+    // The old execSync probe froze the event loop for the whole g++ compile (about 600 ms on a fast machine)
+    expect(maxStall).toBeLessThan(250);
+  }, 60000);
+});
