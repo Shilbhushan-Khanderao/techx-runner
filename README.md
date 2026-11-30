@@ -46,25 +46,24 @@ Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
 Requires Node.js 18+ and a JDK and/or g++/clang++ on the machine.
 
 ```sh
-npm install -g techx-runner
-techx-runner                 # run in this terminal on 127.0.0.1:7324
-techx-runner --install       # start on demand from now on (current user, no admin)
-techx-runner --uninstall     # undo --install
-techx-runner --idle-exit 15  # exit after 15 minutes without requests
-techx-runner --version
+npx techx-runner@latest --install   # start on demand from now on (current user, no admin); run again to update
+npx techx-runner                    # run in this terminal on 127.0.0.1:7324
+npx techx-runner --uninstall        # undo --install
+npx techx-runner --idle-exit 15     # exit after 15 minutes without requests
+npx techx-runner --version
 ```
 
-Or without installing: `npx techx-runner`. The port can be changed with env `PORT` (default 7324); the on-demand units are fixed to 7324.
+No global install is needed. `--install` copies the runner to `~/.techx-runner` and starts it from there, so it keeps working after npm cleans its npx cache. (`npm install -g techx-runner` also works, but on Linux and macOS with a system Node it fails with `EACCES` unless npm's prefix is in your home folder.) The port can be changed with env `PORT` (default 7324); the on-demand units are fixed to 7324.
 
 ### On-demand start per OS
 
-`--install` stores absolute paths to node and the CLI, so re-run it after moving Node (nvm, reinstall). The on-demand runner exits after 15 idle minutes.
+`--install` stores absolute paths to node and to the copy in `~/.techx-runner`, so re-run it after moving Node (nvm, reinstall). The on-demand runner exits after 15 idle minutes.
 
 | OS | Mechanism | Status |
 |----|-----------|--------|
 | Windows | Registers a `techx-runner://` URL handler under `HKCU\Software\Classes` (no admin). The web app opens that link when the runner is not up; the command runs through `conhost.exe --headless` so no window flashes. The browser asks once; tick "Always allow". | Primary platform, used in development |
 | Linux | systemd **user** socket `techx-runner.socket` (`127.0.0.1:7324`); systemd starts the service on the first connection and hands over the socket as fd 3. Records `PATH` and `JAVA_HOME`. | Unit generation is unit-tested; **not yet run on real Linux machines** |
-| macOS | LaunchAgent `in.techx.runner` that starts the runner at login (Node cannot adopt launchd sockets), so after an idle exit run `techx-runner` again. | Plist generation is unit-tested; **not yet run on real macOS machines** |
+| macOS | LaunchAgent `in.techx.runner` that starts the runner at login (Node cannot adopt launchd sockets), so after an idle exit run `npx techx-runner` again. | Plist generation is unit-tested; **not yet run on real macOS machines** |
 
 ## HTTP API
 

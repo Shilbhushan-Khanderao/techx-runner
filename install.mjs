@@ -5,13 +5,18 @@
 //   macOS:   a LaunchAgent that starts it at login (Node cannot adopt launchd sockets); after an
 //            idle exit the student runs `techx-runner` again.
 // Re-run --install after moving Node (nvm, reinstall): the entries store absolute paths.
+// The entries point at a copy in ~/.techx-runner, so `npx techx-runner --install` works without a global
+// install (which needs root on Linux/macOS system Node) and keeps working after npm cleans its npx cache.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cli.mjs');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CLI = path.join(HERE, 'cli.mjs');
+const FILES = ['cli.mjs', 'install.mjs', 'techx-runner.mjs', 'compiler-discovery.mjs', 'compiler-support.json', 'package.json'];
+const homeDir = () => path.join(os.homedir(), '.techx-runner');
 const NODE = process.execPath;
 const IDLE_MINUTES = 15;
 const PORT = 7324;
@@ -71,11 +76,21 @@ ${Object.entries(vars).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</st
 `;
 }
 
+/** Copies the runner to a fixed folder and returns its cli.mjs; running from that folder already copies nothing. */
+export function copyToHome(from = HERE, to = homeDir()) {
+  fs.mkdirSync(to, { recursive: true });
+  if (path.resolve(from) !== path.resolve(to)) {
+    for (const f of FILES) fs.copyFileSync(path.join(from, f), path.join(to, f));
+  }
+  return path.join(to, 'cli.mjs');
+}
+
 const systemdDir = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user');
 const plistFile = () => path.join(os.homedir(), 'Library', 'LaunchAgents', `${LAUNCHD_LABEL}.plist`);
 const launchdDomain = () => `gui/${process.getuid()}`;
 
 export function install() {
+  const cli = copyToHome();
   switch (process.platform) {
     case 'win32':
       run('reg', ['add', WINDOWS_KEY, '/ve', '/d', 'URL:TechX Runner', '/f']);
@@ -84,7 +99,7 @@ export function install() {
       return 'Installed. TechX now starts the runner when you open a problem. When the browser asks to open "techx-runner", tick "Always allow".';
     case 'linux': {
       fs.mkdirSync(systemdDir(), { recursive: true });
-      for (const [name, text] of Object.entries(systemdUnits())) fs.writeFileSync(path.join(systemdDir(), name), text);
+      for (const [name, text] of Object.entries(systemdUnits(NODE, cli))) fs.writeFileSync(path.join(systemdDir(), name), text);
       try {
         run('systemctl', ['--user', 'daemon-reload']);
         run('systemctl', ['--user', 'enable', '--now', 'techx-runner.socket']);
@@ -95,10 +110,10 @@ export function install() {
     }
     case 'darwin':
       fs.mkdirSync(path.dirname(plistFile()), { recursive: true });
-      fs.writeFileSync(plistFile(), launchdPlist());
+      fs.writeFileSync(plistFile(), launchdPlist(NODE, cli));
       try { run('launchctl', ['bootout', launchdDomain(), plistFile()]); } catch { /* was not loaded */ }
       run('launchctl', ['bootstrap', launchdDomain(), plistFile()]);
-      return 'Installed. The runner starts when you log in and stops after 15 idle minutes; run techx-runner to start it again.';
+      return 'Installed. The runner starts when you log in and stops after 15 idle minutes; run npx techx-runner to start it again.';
     default:
       throw new Error(`--install is not supported on ${process.platform}. Run techx-runner in a terminal instead.`);
   }
@@ -122,5 +137,6 @@ export function uninstall() {
     default:
       throw new Error(`--uninstall is not supported on ${process.platform}.`);
   }
+  quietly(() => fs.rmSync(homeDir(), { recursive: true, force: true }));
   return 'Uninstalled. A runner that is still running stops by itself after 15 idle minutes.';
 }

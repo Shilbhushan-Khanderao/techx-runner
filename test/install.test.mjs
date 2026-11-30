@@ -1,0 +1,23 @@
+import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { copyToHome } from '../install.mjs';
+
+describe('--install from npx', () => {
+  it('copies the runner to a fixed folder that still runs after the npx cache is gone', () => {
+    const to = fs.mkdtempSync(path.join(os.tmpdir(), 'techx-home-'));
+    try {
+      const cli = copyToHome(undefined, to);
+      expect(cli).toBe(path.join(to, 'cli.mjs'));
+      const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+      expect(execFileSync(process.execPath, [cli, '--version'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
+      // Running --install again from the copy must not wipe it
+      expect(copyToHome(to, to)).toBe(cli);
+      expect(fs.statSync(cli).size).toBeGreaterThan(0);
+    } finally {
+      fs.rmSync(to, { recursive: true, force: true });
+    }
+  });
+});
