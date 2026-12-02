@@ -21,7 +21,7 @@ const valueOf = (name) => args[args.indexOf(name) + 1];
 if (has('--install') || has('--uninstall')) {
   const { install, uninstall } = await import('./install.mjs');
   try {
-    console.log(has('--install') ? install() : uninstall());
+    console.log(has('--install') ? install() : await uninstall());
     process.exit(0);
   } catch (err) {
     console.error(err.message);

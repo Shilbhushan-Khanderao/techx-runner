@@ -48,7 +48,7 @@ Requires Node.js 18+ and a JDK and/or g++/clang++ on the machine.
 ```sh
 npx techx-runner@latest --install   # start on demand from now on (current user, no admin); run again to update
 npx techx-runner                    # run in this terminal on 127.0.0.1:7324
-npx techx-runner --uninstall        # undo --install
+npx techx-runner@latest --uninstall # undo --install, stop the runner, remove a global npm install
 npx techx-runner --idle-exit 15     # exit after 15 minutes without requests
 npx techx-runner --version
 ```
@@ -57,13 +57,15 @@ No global install is needed. `--install` copies the runner to `~/.techx-runner` 
 
 ### On-demand start per OS
 
-`--install` stores absolute paths to node and to the copy in `~/.techx-runner`, so re-run it after moving Node (nvm, reinstall). The on-demand runner exits after 15 idle minutes.
+`--install` stores absolute paths to node and to the copy in `~/.techx-runner`, so re-run it after moving Node (nvm, reinstall). On Windows and Linux the on-demand runner exits after 15 idle minutes. Only compile and run requests count as activity: the `/health` polls of an open TechX tab do not keep it alive.
+
+`--uninstall` removes the on-demand entry and `~/.techx-runner`, stops a running runner (Windows: the process that listens on 7324, after `/health` proves it is a TechX runner), and removes a global `npm install -g techx-runner`. Use `@latest`: with an old global install, plain `npx techx-runner` can run that old copy instead.
 
 | OS | Mechanism | Status |
 |----|-----------|--------|
 | Windows | Registers a `techx-runner://` URL handler under `HKCU\Software\Classes` (no admin). The web app opens that link when the runner is not up; the command runs through `conhost.exe --headless` so no window flashes. The browser asks once; tick "Always allow". | Primary platform, used in development |
 | Linux | systemd **user** socket `techx-runner.socket` (`127.0.0.1:7324`); systemd starts the service on the first connection and hands over the socket as fd 3. Records `PATH` and `JAVA_HOME`. | Unit generation is unit-tested; **not yet run on real Linux machines** |
-| macOS | LaunchAgent `in.techx.runner` that starts the runner at login (Node cannot adopt launchd sockets), so after an idle exit run `npx techx-runner` again. | Plist generation is unit-tested; **not yet run on real macOS machines** |
+| macOS | LaunchAgent `in.techx.runner` with `KeepAlive`: the runner starts at login and stays running (Node cannot adopt launchd sockets, so it cannot start on demand; about 30 MB idle). | Plist generation is unit-tested; **not yet run on real macOS machines** |
 
 ## HTTP API
 
@@ -145,6 +147,7 @@ Figures measured on Windows while developing the TechX platform (not a benchmark
 - A Java run: about 55 MB with `-Xms16m` (the default initial heap commits about 300 MB).
 - Student Java runs with `-Xms16m -Xmx<limit>m -Xss32m -XX:+UseSerialGC -Dfile.encoding=UTF-8`.
 - `javac` runs with `-J-Xmx256m -J-XX:+UseSerialGC -J-XX:TieredStopAtLevel=1 -encoding UTF-8`, plus `--release 21` when the installed JDK is newer than 21.
+- Memory guard (student runner only, not the verifier): while a program runs, the runner stops it when the machine's free RAM drops by more than the memory limit plus 256 MB. The result is `runtime_error` with a memory message. It watches free RAM, not the program itself, so a large allocation by another app at the same moment also counts.
 - C++ is built with `-O2 -Wall -std=<best of c++20/17/14>`, plus `-static` on Windows (avoids a mismatched `libstdc++-6.dll` from another toolchain on PATH).
 
 ## Supported compilers

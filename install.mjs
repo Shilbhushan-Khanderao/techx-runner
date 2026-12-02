@@ -2,8 +2,8 @@
 // and stop it after 15 idle minutes so it uses no memory while unused.
 //   Windows: a techx-runner:// link handler; the web app opens the link when the runner is not running.
 //   Linux:   a systemd user socket; systemd starts the runner on the first connection.
-//   macOS:   a LaunchAgent that starts it at login (Node cannot adopt launchd sockets); after an
-//            idle exit the student runs `techx-runner` again.
+//   macOS:   a LaunchAgent that keeps it running from login (Node cannot adopt launchd sockets, so
+//            it cannot start on demand; it skips the idle exit instead of staying down).
 // Re-run --install after moving Node (nvm, reinstall): the entries store absolute paths.
 // The entries point at a copy in ~/.techx-runner, so `npx techx-runner --install` works without a global
 // install (which needs root on Linux/macOS system Node) and keeps working after npm cleans its npx cache.
@@ -63,14 +63,13 @@ export function launchdPlist(node = NODE, cli = CLI, env = process.env) {
   <array>
     <string>${xml(node)}</string>
     <string>${xml(cli)}</string>
-    <string>--idle-exit</string>
-    <string>${IDLE_MINUTES}</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
 ${Object.entries(vars).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</string>`).join('\n')}
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
 </dict>
 </plist>
 `;
@@ -113,17 +112,54 @@ export function install() {
       fs.writeFileSync(plistFile(), launchdPlist(NODE, cli));
       try { run('launchctl', ['bootout', launchdDomain(), plistFile()]); } catch { /* was not loaded */ }
       run('launchctl', ['bootstrap', launchdDomain(), plistFile()]);
-      return 'Installed. The runner starts when you log in and stops after 15 idle minutes; run npx techx-runner to start it again.';
+      return 'Installed. The runner starts when you log in and keeps running in the background.';
     default:
       throw new Error(`--install is not supported on ${process.platform}. Run techx-runner in a terminal instead.`);
   }
 }
 
-export function uninstall() {
+/** PID of the process LISTENING on 127.0.0.1:<port> in `netstat -ano` output, or null. */
+export function listeningPid(netstat, port) {
+  for (const line of netstat.split(/\r?\n/)) {
+    const [proto, local, , state, pid] = line.trim().split(/\s+/);
+    if (proto === 'TCP' && local === `127.0.0.1:${port}` && state === 'LISTENING') return Number(pid);
+  }
+  return null;
+}
+
+/** Windows has no service manager here: stop a running runner by its port, after /health proves it is ours. */
+async function stopWindowsRunner() {
+  try {
+    const health = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(3000) });
+    if (!(await health.json()).version) return;
+  } catch {
+    return; // nothing running, or not a TechX runner: leave it alone
+  }
+  const pid = listeningPid(run('netstat', ['-ano', '-p', 'TCP']).toString(), PORT);
+  if (pid) run('taskkill', ['/pid', String(pid), '/T', '/F']);
+}
+
+/** `npm install -g techx-runner` puts a second copy on PATH that --install never made; remove it too. */
+function removeGlobalInstall() {
+  // shell: npm is npm.cmd on Windows; the arguments are fixed strings
+  const npm = (args) => execFileSync('npm', args, { stdio: 'pipe', shell: true, windowsHide: true }).toString().trim();
+  const root = npm(['root', '-g']);
+  if (!fs.existsSync(path.join(root, 'techx-runner'))) return null;
+  try {
+    npm(['uninstall', '-g', 'techx-runner']);
+    return 'Removed the global npm install.';
+  } catch {
+    return 'A global npm install is still there. Remove it with: npm uninstall -g techx-runner';
+  }
+}
+
+export async function uninstall() {
   const quietly = (fn) => { try { fn(); } catch { /* already gone */ } };
+  const notes = [];
   switch (process.platform) {
     case 'win32':
       quietly(() => run('reg', ['delete', WINDOWS_KEY, '/f']));
+      try { await stopWindowsRunner(); } catch (err) { notes.push(`Could not stop the running runner (${err.message.split('\n')[0]}). Restart the computer to stop it.`); }
       break;
     case 'linux':
       quietly(() => run('systemctl', ['--user', 'disable', '--now', 'techx-runner.socket', 'techx-runner.service']));
@@ -137,6 +173,14 @@ export function uninstall() {
     default:
       throw new Error(`--uninstall is not supported on ${process.platform}.`);
   }
-  quietly(() => fs.rmSync(homeDir(), { recursive: true, force: true }));
-  return 'Uninstalled. A runner that is still running stops by itself after 15 idle minutes.';
+  try {
+    fs.rmSync(homeDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    notes.push(`Could not delete ${homeDir()} (${err.code || err.message}). Delete that folder by hand.`);
+  }
+  try {
+    const global = removeGlobalInstall();
+    if (global) notes.push(global);
+  } catch { /* npm not on PATH: npx was not used either, so nothing global to remove */ }
+  return ['Uninstalled. The runner is stopped and no longer starts by itself.', ...notes].join('\n');
 }

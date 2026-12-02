@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
-import { startServer, javaEntryPoint, javacArgs, runTimeLimit, RUNNER_VERSION } from '../techx-runner.mjs';
-import { windowsCommand, systemdUnits, launchdPlist } from '../install.mjs';
+import { startServer, javaEntryPoint, javacArgs, runTimeLimit, RUNNER_VERSION, judge, getCompilers } from '../techx-runner.mjs';
+import { windowsCommand, systemdUnits, launchdPlist, listeningPid } from '../install.mjs';
 const DEFAULT_STARTER_CODE = {
   java: `import java.util.*;
 import java.io.*;
@@ -331,7 +331,22 @@ describe('On-demand start and idle exit', () => {
     const plist = launchdPlist('/usr/local/bin/node', '/Users/a&b/cli.mjs', { PATH: '/usr/bin' });
     expect(plist).toContain('<string>/Users/a&amp;b/cli.mjs</string>');
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
+    // macOS cannot start it on demand, so it stays up instead of exiting when idle
+    expect(plist).toContain('<key>KeepAlive</key><true/>');
+    expect(plist).not.toContain('--idle-exit');
     expect(plist).not.toContain('JAVA_HOME');
+  });
+
+  it('finds the PID listening on the runner port in Windows netstat output', () => {
+    const netstat = [
+      '  Proto  Local Address          Foreign Address        State           PID',
+      '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1100',
+      '  TCP    127.0.0.1:17324        0.0.0.0:0              LISTENING       999',
+      '  TCP    127.0.0.1:7324         127.0.0.1:51000        ESTABLISHED     4321',
+      '  TCP    127.0.0.1:7324         0.0.0.0:0              LISTENING       4321',
+    ].join('\r\n');
+    expect(listeningPid(netstat, 7324)).toBe(4321);
+    expect(listeningPid(netstat, 8080)).toBeNull();
   });
 });
 
@@ -382,4 +397,29 @@ describe('0.3.1 fixes', () => {
     // The old execSync probe froze the event loop for the whole g++ compile (about 600 ms on a fast machine)
     expect(maxStall).toBeLessThan(250);
   }, 60000);
+});
+
+describe('0.3.3 fixes', () => {
+  it('does not count /health polls as activity, so an open TechX tab cannot keep the runner alive', async () => {
+    const server = await startServer(7394, { idleExitMs: 600 });
+    const poll = setInterval(() => { fetch('http://127.0.0.1:7394/health').catch(() => {}); }, 100);
+    const started = Date.now();
+    try {
+      await new Promise((resolve) => server.once('idle', resolve));
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      clearInterval(poll);
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  }, 120_000);
+
+  it('stops a program that eats RAM when the memory guard is on, and leaves the guard off by default', async () => {
+    const code = '#include <cstdlib>\n#include <cstring>\n#include <thread>\nint main(){ for (int i = 0; i < 12; i++) { char* p = (char*)malloc(64 << 20); memset(p, 1, 64 << 20); std::this_thread::sleep_for(std::chrono::milliseconds(30)); } return 0; }';
+    const compilers = await getCompilers();
+    const guarded = await judge({ language: 'cpp', code, inputs: [''], timeLimitMs: 10000, memoryLimitMb: 32, compilers, memoryGuard: true });
+    expect(guarded.status).toBe('runtime_error');
+    expect(guarded.stderr).toMatch(/memory/i);
+    const small = await judge({ language: 'cpp', code: 'int main(){ return 0; }', inputs: [''], memoryLimitMb: 32, compilers, memoryGuard: true });
+    expect(small.status).toBe('completed');
+  }, 60_000);
 });

@@ -19,6 +19,8 @@ const DEFAULT_MEMORY_MB = 256;
 const MAX_INPUTS = 50;
 const MAX_BODY_BYTES = 512 * 1024; // 512KB cap
 const MAX_OUTPUT_BYTES = 1024 * 1024; // 1MB stdout/stderr cap per run (shared across inputs on /judge)
+// Memory guard slack on top of the problem's limit: JVM overhead, and other apps' noise in free RAM
+const MEMORY_GUARD_SLACK_MB = 256;
 
 // Web origins allowed to talk to the runner. Any other website a student visits is refused,
 // otherwise it could run native code on this machine. Override with TECHX_ALLOWED_ORIGINS=a,b
@@ -48,13 +50,14 @@ export function killProcessTree(child) {
  * Spawns a subprocess with timeout, stdin piping, output caps and process-tree kill.
  * env: undefined inherits this process's env (student runner); the verifier passes a stripped env.
  */
-function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TIMEOUT_MS, env, maxOutputBytes = MAX_OUTPUT_BYTES }) {
+function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TIMEOUT_MS, env, maxOutputBytes = MAX_OUTPUT_BYTES, maxMemoryDropBytes = 0 }) {
   return new Promise((resolve) => {
     const isWindows = process.platform === 'win32';
     const startTime = Date.now();
     let stdoutBuffer = '';
     let stderrBuffer = '';
     let timedOut = false;
+    let memoryExceeded = false;
     let finished = false;
 
     let child;
@@ -75,6 +78,22 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
       if (!finished) killProcessTree(child);
     }, timeoutMs);
 
+    // Node cannot read a child's memory on every OS, so watch the machine's free RAM instead: a
+    // program that eats GBs is stopped before the student's laptop starts swapping and freezes.
+    // ponytail: free-RAM drop, not the child's own usage; other apps grabbing RAM at the same moment
+    // count too. Swap to per-process RSS (Job objects / cgroups) if that ever misfires.
+    const startFree = os.freemem();
+    const guard = maxMemoryDropBytes > 0 && setInterval(() => {
+      if (!finished && startFree - os.freemem() > maxMemoryDropBytes) {
+        memoryExceeded = true;
+        killProcessTree(child);
+      }
+    }, 50);
+    const stopTimers = () => {
+      clearTimeout(timer);
+      if (guard) clearInterval(guard);
+    };
+
     // A program that exits without reading all of stdin makes the write fail with EPIPE.
     // Unhandled, that 'error' event would crash the whole runner.
     child.stdin.on('error', () => {});
@@ -92,14 +111,14 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
 
     child.on('close', (code) => {
       finished = true;
-      clearTimeout(timer);
-      resolve({ exitCode: code ?? (timedOut ? 124 : 1), stdout: stdoutBuffer, stderr: stderrBuffer, durationMs: Date.now() - startTime, timedOut });
+      stopTimers();
+      resolve({ exitCode: code ?? (timedOut ? 124 : 1), stdout: stdoutBuffer, stderr: stderrBuffer, durationMs: Date.now() - startTime, timedOut, memoryExceeded });
     });
 
     child.on('error', (err) => {
       finished = true;
-      clearTimeout(timer);
-      resolve({ exitCode: 1, stdout: stdoutBuffer, stderr: (stderrBuffer + '\n' + err.message).trim(), durationMs: Date.now() - startTime, timedOut });
+      stopTimers();
+      resolve({ exitCode: 1, stdout: stdoutBuffer, stderr: (stderrBuffer + '\n' + err.message).trim(), durationMs: Date.now() - startTime, timedOut, memoryExceeded });
     });
   });
 }
@@ -157,7 +176,7 @@ export function runTimeLimit(language, timeLimitMs) {
  * or time-out. Never compares outputs: the caller (Supabase, the verifier) owns the expected ones.
  * status: 'completed' | 'compilation_error' | 'runtime_error' | 'time_limit_exceeded'
  */
-export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb, compilers, env, maxOutputBytes = MAX_OUTPUT_BYTES }) {
+export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb, compilers, env, maxOutputBytes = MAX_OUTPUT_BYTES, memoryGuard = false }) {
   const result = (status, extra) => ({ status, outputs: [], stderr: '', failedIndex: null, maxDurationMs: 0, exitCode: 0, ...extra });
   if (language !== 'java' && language !== 'cpp') {
     return result('compilation_error', { stderr: `Unsupported language: ${language}. Must be 'java' or 'cpp'.`, exitCode: 1 });
@@ -168,6 +187,9 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
     return result('compilation_error', { stderr: tool?.error || `${name} not available on this machine.`, exitCode: 1 });
   }
 
+  const memMb = Math.min(Math.max(Number(memoryLimitMb) || DEFAULT_MEMORY_MB, 32), 1024);
+  // Student runner only: the verifier has container limits, and other jobs there would move free RAM
+  const maxMemoryDropBytes = memoryGuard ? (memMb + MEMORY_GUARD_SLACK_MB) * 1024 * 1024 : 0;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `techx-exec-${crypto.randomUUID()}`));
   try {
     let compileArgs;
@@ -176,7 +198,6 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
       const { fileName, mainClass } = javaEntryPoint(code);
       fs.writeFileSync(path.join(dir, fileName), code, 'utf8');
       compileArgs = javacArgs(tool, fileName);
-      const memMb = Math.min(Math.max(Number(memoryLimitMb) || DEFAULT_MEMORY_MB, 32), 1024);
       run = {
         command: tool.runtimePath || 'java',
         // -Xms16m: the default initial heap (1/64 of RAM) commits ~300 MB up front; measured 55 MB with it
@@ -206,12 +227,15 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
     let maxDurationMs = 0;
     let last = { stderr: '', exitCode: 0 };
     for (let i = 0; i < inputs.length; i++) {
-      last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes });
+      last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes });
       // One retry absorbs start-up spikes (antivirus scanning a new .exe, a busy laptop or lab box):
       // honest code passes the second time, really slow code times out twice
-      if (last.timedOut) last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes });
+      if (last.timedOut) last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes });
       maxDurationMs = Math.max(maxDurationMs, last.durationMs);
       outputs.push(last.stdout);
+      if (last.memoryExceeded) {
+        return result('runtime_error', { outputs, maxDurationMs, failedIndex: i, exitCode: 137, stderr: `Stopped on input ${i + 1}: the program used too much memory (limit ${memMb} MB). Look for a huge array or a container that keeps growing.` });
+      }
       if (last.timedOut) {
         return result('time_limit_exceeded', { outputs, maxDurationMs, failedIndex: i, exitCode: 124, stderr: `Time Limit Exceeded on input ${i + 1} (${limit}ms)` });
       }
@@ -255,7 +279,8 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
   let running = 0;
 
   const server = http.createServer(async (req, res) => {
-    lastActivity = Date.now();
+    // An open TechX tab polls /health every few seconds: only real work counts as activity
+    if (!req.url.startsWith('/health')) lastActivity = Date.now();
     const deny = (message) => {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: message }));
@@ -334,6 +359,7 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
             timeLimitMs: payload.timeLimitMs,
             memoryLimitMb: payload.memoryLimitMb,
             compilers,
+            memoryGuard: true,
             // One response holds every output: share the cap so a chatty program cannot balloon RAM
             maxOutputBytes: Math.max(64 * 1024, Math.floor(MAX_OUTPUT_BYTES / inputs.length)),
           })).finally(() => {
