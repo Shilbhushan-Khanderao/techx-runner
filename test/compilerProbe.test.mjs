@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { detectCompilers } from '../compiler-discovery.mjs';
 
-describe('Flexible Compiler Discovery Engine (D-01, JUDGE-09)', () => {
+// Each test probes javac/g++ for real: CI runners (cold JVM, several test files at once) need far more than 5 s
+describe('Flexible Compiler Discovery Engine (D-01, JUDGE-09)', { timeout: 60_000 }, () => {
   it('probes host environment and returns structured compiler matrix', async () => {
     const result = await detectCompilers();
     expect(result).toBeDefined();

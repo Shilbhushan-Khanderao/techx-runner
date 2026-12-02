@@ -414,7 +414,8 @@ describe('0.3.3 fixes', () => {
   }, 120_000);
 
   it('stops a program that eats RAM when the memory guard is on, and leaves the guard off by default', async () => {
-    const code = '#include <cstdlib>\n#include <cstring>\n#include <thread>\nint main(){ for (int i = 0; i < 12; i++) { char* p = (char*)malloc(64 << 20); memset(p, 1, 64 << 20); std::this_thread::sleep_for(std::chrono::milliseconds(30)); } return 0; }';
+    // Random fill: macOS compresses pages of one repeated byte, and those barely lower free RAM
+    const code = '#include <cstdlib>\n#include <cstring>\n#include <thread>\nint main(){ for (int i = 0; i < 12; i++) { unsigned* p = (unsigned*)malloc(64 << 20); unsigned x = i + 1; for (int j = 0; j < (16 << 20); j++) p[j] = x = x * 1664525u + 1013904223u; std::this_thread::sleep_for(std::chrono::milliseconds(30)); } return 0; }';
     const compilers = await getCompilers();
     const guarded = await judge({ language: 'cpp', code, inputs: [''], timeLimitMs: 10000, memoryLimitMb: 32, compilers, memoryGuard: true });
     expect(guarded.status).toBe('runtime_error');
