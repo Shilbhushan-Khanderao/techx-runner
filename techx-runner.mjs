@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { detectCompilers, COMPILER_POLICY } from './compiler-discovery.mjs';
 
@@ -78,16 +78,27 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
       if (!finished) killProcessTree(child);
     }, timeoutMs);
 
-    // Node cannot read a child's memory on every OS, so watch the machine's free RAM instead: a
-    // program that eats GBs is stopped before the student's laptop starts swapping and freezes.
-    // ponytail: free-RAM drop, not the child's own usage; other apps grabbing RAM at the same moment
-    // count too. Swap to per-process RSS (Job objects / cgroups) if that ever misfires.
+    // Stop a program that eats GBs before the student's laptop starts swapping and freezes.
+    // Windows/Linux: Node cannot read a child's memory, so watch the machine's free RAM drop.
+    // macOS keeps "free" RAM nearly flat (it evicts cache instead), so read the program's own RSS with ps.
+    // ponytail: free-RAM drop counts other apps grabbing RAM at the same moment too; swap to
+    // per-process RSS (Job objects / cgroups) if that ever misfires.
     const startFree = os.freemem();
-    const guard = maxMemoryDropBytes > 0 && setInterval(() => {
-      if (!finished && startFree - os.freemem() > maxMemoryDropBytes) {
+    const tooMuch = (usedBytes) => {
+      if (!finished && usedBytes > maxMemoryDropBytes) {
         memoryExceeded = true;
         killProcessTree(child);
       }
+    };
+    let psBusy = false;
+    const guard = maxMemoryDropBytes > 0 && setInterval(() => {
+      if (process.platform !== 'darwin') return tooMuch(startFree - os.freemem());
+      if (psBusy || !child.pid) return;
+      psBusy = true;
+      execFile('ps', ['-o', 'rss=', '-p', String(child.pid)], (err, out) => {
+        psBusy = false;
+        if (!err) tooMuch(Number(out.trim()) * 1024);
+      });
     }, 50);
     const stopTimers = () => {
       clearTimeout(timer);

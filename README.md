@@ -147,7 +147,7 @@ Figures measured on Windows while developing the TechX platform (not a benchmark
 - A Java run: about 55 MB with `-Xms16m` (the default initial heap commits about 300 MB).
 - Student Java runs with `-Xms16m -Xmx<limit>m -Xss32m -XX:+UseSerialGC -Dfile.encoding=UTF-8`.
 - `javac` runs with `-J-Xmx256m -J-XX:+UseSerialGC -J-XX:TieredStopAtLevel=1 -encoding UTF-8`, plus `--release 21` when the installed JDK is newer than 21.
-- Memory guard (student runner only, not the verifier): while a program runs, the runner stops it when the machine's free RAM drops by more than the memory limit plus 256 MB. The result is `runtime_error` with a memory message. It watches free RAM, not the program itself, so a large allocation by another app at the same moment also counts.
+- Memory guard (student runner only, not the verifier): while a program runs, the runner stops it when it uses more than the memory limit plus 256 MB. The result is `runtime_error` with a memory message. On Windows and Linux the runner watches the drop in the machine's free RAM (Node cannot read a child's memory there), so a large allocation by another app at the same moment also counts. On macOS it reads the program's RSS with `ps`.
 - C++ is built with `-O2 -Wall -std=<best of c++20/17/14>`, plus `-static` on Windows (avoids a mismatched `libstdc++-6.dll` from another toolchain on PATH).
 
 ## Supported compilers
