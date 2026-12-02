@@ -27,6 +27,7 @@ jobs:
           fi
       - run: npm ci
       - run: npm test
+      # Trusted publishing (npmjs.com > package Settings > Trusted Publisher): npm signs in with
+      # GitHub OIDC, no token secret. Needs npm 11.5.1 or newer; Node 22 ships npm 10.
+      - run: npm install -g npm@latest
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
