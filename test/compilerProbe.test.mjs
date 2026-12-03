@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { detectCompilers } from '../compiler-discovery.mjs';
 
 // Each test probes javac/g++ for real: CI runners (cold JVM, several test files at once) need far more than 5 s
@@ -40,5 +43,23 @@ describe('Flexible Compiler Discovery Engine (D-01, JUDGE-09)', { timeout: 60_00
     });
     // Non-existent paths fall back or report unavailable
     expect(customResult).toBeDefined();
+  });
+});
+
+describe('Tools folder from the TechX install script', () => {
+  it('finds a JDK and g++ in ~/.techx-runner/tools without PATH or env changes', async () => {
+    const { collectJavacPaths, toolsCxxPaths } = await import('../compiler-discovery.mjs');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'techx-tools-'));
+    const win = process.platform === 'win32';
+    const javac = path.join(home, '.techx-runner', 'tools', 'jdk', 'bin', win ? 'javac.exe' : 'javac');
+    const macJavac = path.join(home, '.techx-runner', 'tools', 'jdk-mac', 'Contents', 'Home', 'bin', win ? 'javac.exe' : 'javac');
+    const gxx = path.join(home, '.techx-runner', 'tools', 'w64devkit', 'bin', win ? 'g++.exe' : 'g++');
+    for (const f of [javac, macJavac, gxx]) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, ''); }
+    try {
+      expect(collectJavacPaths(undefined, home)).toEqual(expect.arrayContaining([javac, macJavac]));
+      expect(toolsCxxPaths(home)).toEqual([gxx]);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });

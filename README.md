@@ -53,6 +53,8 @@ npx techx-runner --idle-exit 15     # exit after 15 minutes without requests
 npx techx-runner --version
 ```
 
+The TechX one-line install scripts put a portable Node, JDK 21 and (on Windows) w64devkit g++ in `~/.techx-runner/tools`. The runner always searches that folder for `javac` and `g++`, so they work without PATH changes; `--uninstall` deletes them with the rest.
+
 No global install is needed. `--install` copies the runner to `~/.techx-runner` and starts it from there, so it keeps working after npm cleans its npx cache. (`npm install -g techx-runner` also works, but on Linux and macOS with a system Node it fails with `EACCES` unless npm's prefix is in your home folder.) The port can be changed with env `PORT` (default 7324); the on-demand units are fixed to 7324.
 
 ### On-demand start per OS

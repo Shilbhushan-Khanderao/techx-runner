@@ -88,8 +88,17 @@ function findExecutable(binaryName) {
   return null;
 }
 
-/** Every javac we can find: override, JAVA_HOME, PATH, then all JDKs in standard dirs. */
-function collectJavacPaths(customJava) {
+/** Where the TechX install script puts a portable JDK and g++; --uninstall deletes it with the rest. */
+const toolsDir = (home = os.homedir()) => path.join(home, '.techx-runner', 'tools');
+
+/** g++ from the install script (Windows: w64devkit). Found by folder, not PATH: on Windows the browser starts the runner with its own old environment. */
+export function toolsCxxPaths(home) {
+  const gxx = path.join(toolsDir(home), 'w64devkit', 'bin', process.platform === 'win32' ? 'g++.exe' : 'g++');
+  return fs.existsSync(gxx) ? [gxx] : [];
+}
+
+/** Every javac we can find: override, JAVA_HOME, PATH, then all JDKs in standard dirs and the install script's tools folder. */
+export function collectJavacPaths(customJava, home) {
   const exe = process.platform === 'win32' ? 'javac.exe' : 'javac';
   const found = new Set();
   const add = (p) => { if (p && fs.existsSync(p)) found.add(p); };
@@ -107,6 +116,7 @@ function collectJavacPaths(customJava) {
     'C:\\Program Files\\Microsoft',
     'C:\\Program Files\\Amazon Corretto',
     'C:\\Program Files (x86)\\Java',
+    toolsDir(home),
   ];
   for (const dir of standardDirs) {
     if (!fs.existsSync(dir)) continue;
@@ -258,6 +268,7 @@ async function probeCpp(customCpp, customFlags) {
     const found = findExecutable(name);
     if (found) add(found);
   }
+  for (const p of toolsCxxPaths()) add(p);
 
   if (paths.length === 0) {
     return { available: false, binaryPath: null, flavor: null, version: null, major: null, standard: null, tier: 'unsupported', warnings: [], id: null, error: `C++ compiler (g++ or clang++) not found in PATH. ${POLICY.cpp.installHint}` };

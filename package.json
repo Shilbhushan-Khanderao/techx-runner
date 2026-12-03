@@ -1,6 +1,6 @@
 {
   "name": "techx-runner",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Tiny local bridge that compiles and runs Java and C++ for browser-based judges. Listens on 127.0.0.1 only.",
   "type": "module",
   "main": "./techx-runner.mjs",
