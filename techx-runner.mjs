@@ -396,15 +396,14 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
             return sendJson(400, { error: `inputs must be 1 to ${MAX_INPUTS} strings` });
           }
 
-          const compilers = await getCompilers();
           running++;
-          const result = await exclusive(() => judge({
+          const result = await exclusive(async () => judge({
             language: payload.language,
             code: payload.code,
             inputs,
             timeLimitMs: payload.timeLimitMs,
             memoryLimitMb: payload.memoryLimitMb,
-            compilers,
+            compilers: await getCompilers(), // read when the job starts: a re-probe queued before it has finished
             memoryGuard: true,
             signal: ac.signal,
             // One response holds every output: share the cap so a chatty program cannot balloon RAM

@@ -531,4 +531,30 @@ describe('0.4.0 fixes', () => {
     expect(getCompilers(true)).toBe(getCompilers(true)); // concurrent refreshes share one probe
     await getCompilers(true);
   }, 60_000);
+
+  // Windows also looks in fixed folders (C:\msys64), so a test cannot hide the compiler there
+  it.skipIf(process.platform === 'win32')('a run sent during a re-probe uses the compilers that the re-probe finds', async () => {
+    const refresh = () => fetch(`${URL_}/health?refresh=1`).then((r) => r.json());
+    const names = ['PATH', 'HOME', 'CXX', 'TECHX_CXX'];
+    const saved = names.map((k) => [k, process.env[k]]);
+    try {
+      process.env.PATH = process.env.HOME = '/nonexistent-techx';
+      delete process.env.CXX;
+      delete process.env.TECHX_CXX;
+      expect((await refresh()).compilers.cpp.available).toBe(false);
+    } finally {
+      for (const [k, v] of saved) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    // The student installed a compiler: re-check, then Run before the re-check answers
+    let refreshed = false;
+    const pending = refresh().then((h) => { refreshed = true; return h; });
+    try {
+      await new Promise((r) => setTimeout(r, 30));
+      expect(refreshed).toBe(false);
+      const res = await (await post('/run', { language: 'cpp', code: 'int main(){ return 0; }', input: '' })).json();
+      expect(res).toMatchObject({ status: 'accepted', stderr: '' });
+    } finally {
+      expect((await pending).compilers.cpp.available).toBe(true); // also leaves a good cache
+    }
+  }, 60_000);
 });
