@@ -132,13 +132,18 @@ export function collectJavacPaths(customJava, home) {
 }
 
 export async function probeJavac(javacPath, timeoutMs = 10000) {
-  const runtimePath = path.join(path.dirname(javacPath), process.platform === 'win32' ? 'java.exe' : 'java');
+  let real;
+  try { real = fs.realpathSync(javacPath); } catch { real = javacPath; }
+  // The java of the JDK that a javac symlink points at, else the one beside javacPath (shims).
   // No java from elsewhere: it may be another version than this javac
-  if (!fs.existsSync(runtimePath)) {
+  const runtimePath = [real, javacPath]
+    .map((p) => path.join(path.dirname(p), process.platform === 'win32' ? 'java.exe' : 'java'))
+    .find((p) => fs.existsSync(p));
+  if (!runtimePath) {
     return { available: false, binaryPath: javacPath, runtimePath: null, version: null, major: null, vendor: null, tier: 'unsupported', warnings: [], id: null, error: `No java runtime next to ${javacPath}. ${POLICY.java.installHint}` };
   }
   try {
-    const { stdout, stderr } = await execFileAsync(javacPath, ['-version'], { timeout: timeoutMs, windowsHide: true });
+    const { stdout, stderr } = await execFileAsync(javacPath, ['-version'], { timeout: timeoutMs, killSignal: 'SIGKILL', windowsHide: true });
     const output = (stdout || stderr || '').trim();
     const match = output.match(/javac\s+([\d._]+)/i);
     const version = match ? match[1] : output.split('\n')[0] || 'detected';

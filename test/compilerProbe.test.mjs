@@ -66,7 +66,7 @@ describe('Tools folder from the TechX install script', () => {
 
 describe('javac probe', () => {
   // Shell-script stand-ins for javac: POSIX only
-  it.skipIf(process.platform === 'win32')('gives up on a javac that hangs, and refuses one with no java beside it', async () => {
+  it.skipIf(process.platform === 'win32')('gives up on a javac that hangs, refuses one with no java beside it, and follows a symlink to its JDK', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'techx-fakejdk-'));
     try {
       // exec: the shell becomes sleep, so the timeout kill closes the pipes at once
@@ -83,6 +83,22 @@ describe('javac probe', () => {
       expect(lonely.available).toBe(false);
       expect(lonely.runtimePath).toBeNull();
       expect(lonely.error).toMatch(/No java runtime next to/);
+
+      // A javac symlink runs with the java of the JDK it points at, alone or beside an unrelated java
+      const jdk = path.join(dir, 'jdk');
+      const links = path.join(dir, 'links');
+      fs.mkdirSync(jdk);
+      fs.mkdirSync(links);
+      fs.writeFileSync(path.join(jdk, 'javac'), '#!/bin/sh\necho javac 21.0.2\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(jdk, 'java'), '#!/bin/sh\n', { mode: 0o755 });
+      fs.symlinkSync(path.join(jdk, 'javac'), path.join(links, 'javac'));
+      const alone = await probeJavac(path.join(links, 'javac'));
+      fs.writeFileSync(path.join(links, 'java'), '#!/bin/sh\n', { mode: 0o755 });
+      const shadowed = await probeJavac(path.join(links, 'javac'));
+      const jdkJava = path.join(fs.realpathSync(jdk), 'java'); // macOS: the temp folder is itself behind a symlink
+      expect([alone.runtimePath, shadowed.runtimePath]).toEqual([jdkJava, jdkJava]);
+      expect([alone.version, shadowed.version]).toEqual(['21.0.2', '21.0.2']);
+      expect(alone.binaryPath).toBe(path.join(links, 'javac'));
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
