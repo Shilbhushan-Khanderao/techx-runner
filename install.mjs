@@ -16,7 +16,8 @@ import { DEFAULT_PORT } from './techx-runner.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, 'cli.mjs');
-// What npm ships (minus the docs), so a new module cannot be left out of the copy
+// The entries of package.json `files` that end in .mjs or .json, so a new module listed by name is copied too.
+// Any other entry (a folder, a glob like lib/*, a .cjs file) is dropped
 const FILES = [
   ...JSON.parse(fs.readFileSync(path.join(HERE, 'package.json'), 'utf8')).files.filter((f) => /\.(mjs|json)$/.test(f)),
   'package.json',
@@ -73,7 +74,8 @@ export function launchdPlist(node = NODE, cli = CLI, env = process.env) {
 ${Object.entries(vars).map(([k, v]) => `    <key>${k}</key><string>${xml(v)}</string>`).join('\n')}
   </dict>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>60</integer>
 </dict>
 </plist>
 `;
@@ -131,12 +133,17 @@ export function listeningPid(netstat, port) {
   return null;
 }
 
+/** Another app on the same port can have a /health with a version too; only ours also lists compilers. */
+export function isRunnerHealth(body) {
+  return Boolean(body?.version && body.compilers);
+}
+
 /** Windows has no service manager here: stop a running runner by its port, after /health proves it is ours. */
 async function stopWindowsRunner() {
   const port = Number(process.env.PORT) || DEFAULT_PORT;
   try {
     const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000) });
-    if (!(await health.json()).version) return;
+    if (!isRunnerHealth(await health.json())) return;
   } catch {
     return; // nothing running, or not a TechX runner: leave it alone
   }

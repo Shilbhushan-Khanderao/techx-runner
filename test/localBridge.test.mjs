@@ -377,8 +377,9 @@ describe('On-demand start and idle exit', () => {
     const plist = launchdPlist('/usr/local/bin/node', '/Users/a&b/cli.mjs', { PATH: '/usr/bin' });
     expect(plist).toContain('<string>/Users/a&amp;b/cli.mjs</string>');
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
-    // Restart after a crash, not after exit 0 (port already taken): no respawn loop
-    expect(plist).toContain('<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>');
+    // Always restart, at most once a minute: the agent comes back by itself after a terminal runner frees the port
+    expect(plist).toContain('<key>KeepAlive</key><true/>');
+    expect(plist).toContain('<key>ThrottleInterval</key><integer>60</integer>');
     expect(plist).not.toContain('--idle-exit');
     expect(plist).not.toContain('JAVA_HOME');
   });

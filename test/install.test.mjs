@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { copyToHome } from '../install.mjs';
+import { copyToHome, isRunnerHealth } from '../install.mjs';
 
 describe('--install from npx', () => {
   it('copies the runner to a fixed folder that still runs after the npx cache is gone', () => {
@@ -22,6 +22,15 @@ describe('--install from npx', () => {
     } finally {
       fs.rmSync(to, { recursive: true, force: true });
     }
+  });
+});
+
+describe('--uninstall on Windows', () => {
+  it('stops only a process whose /health is a TechX runner answer', () => {
+    expect(isRunnerHealth({ version: '0.4.0', compilers: {} })).toBe(true);
+    expect(isRunnerHealth({ version: '1.2.3' })).toBe(false); // another app on the same PORT
+    expect(isRunnerHealth({})).toBe(false);
+    expect(isRunnerHealth(null)).toBe(false);
   });
 });
 
