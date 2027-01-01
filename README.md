@@ -30,7 +30,7 @@ Mitigations, all in `techx-runner.mjs`:
 
 - **Loopback bind.** The server listens on `127.0.0.1`, not on all interfaces. The systemd socket unit is also `127.0.0.1:7324`.
 - **Host allow-list.** The `Host` header must be exactly `localhost:<port>` or `127.0.0.1:<port>`; anything else gets 403. This blocks DNS rebinding.
-- **Origin allow-list.** If a request carries an `Origin` header (browsers send it on cross-site requests) and it is not on the list, it is refused with 403 *before any work is done*, so a "simple" cross-site POST cannot execute code even though CORS would hide its response. A request with no `Origin` that the browser marks `Sec-Fetch-Site: cross-site` (for example an `<img>` on another website) is refused too. Other requests with no `Origin` (curl, the campus verifier) are accepted: the runner trusts the local user, not other websites.
+- **Origin allow-list.** If a request carries an `Origin` header (browsers send it on cross-site requests) and it is not on the list, it is refused with 403 *before any work is done*, so a "simple" cross-site POST cannot execute code even though CORS would hide its response. A request with no `Origin` is refused too when its `Sec-Fetch-Site` header has a value other than `none` or `same-origin`: for example `cross-site` (an `<img>` on another website) or `same-site` (an `<img>` on a page from another `localhost` port). Requests with neither header (curl, the campus verifier) are accepted: the runner trusts the local user, not other websites.
 - **No CORS wildcard.** `Access-Control-Allow-Origin` echoes the single allowed origin (with `Vary: Origin`); it is never `*`. `Access-Control-Allow-Private-Network: true` is sent only for allowed origins.
 - **Serialized runs.** One compile/run executes at a time, so a double-click cannot start two JVMs.
 - **Limits.** Request body 512 KB; 1 to 50 string inputs per `/judge`; 1 MB of stdout/stderr per run (shared across the inputs of a `/judge`, minimum 64 KB each); per-input time limit clamped to 10 s (Java gets 2x because JVM start counts); compile timeout 30 s.
@@ -68,7 +68,7 @@ No global install is needed. `--install` copies the runner to `~/.techx-runner` 
 |----|-----------|--------|
 | Windows | Registers a `techx-runner://` URL handler under `HKCU\Software\Classes` (no admin). The web app opens that link when the runner is not up; the command runs through `conhost.exe --headless` so no window flashes. The browser asks once; tick "Always allow". | Primary platform, used in development |
 | Linux | systemd **user** socket `techx-runner.socket` (`127.0.0.1:7324`); systemd starts the service on the first connection and hands over the socket as fd 3. Records `PATH` and `JAVA_HOME`. | Unit generation is unit-tested; **not yet run on real Linux machines** |
-| macOS | LaunchAgent `in.techx.runner`: the runner starts at login and stays running (Node cannot adopt launchd sockets, so it cannot start on demand; about 30 MB idle). launchd restarts it after a crash. If a runner in a terminal already holds the port, the agent exits and starts again at the next login. If you installed an older version, run `--install` once more to get this behavior. | Plist generation is unit-tested; **not yet run on real macOS machines** |
+| macOS | LaunchAgent `in.techx.runner`: the runner starts at login and stays running (Node cannot adopt launchd sockets, so it cannot start on demand; about 30 MB idle). launchd restarts it whenever it exits, at most once a minute. If a runner in a terminal already holds the port, the agent exits and launchd retries once a minute until the port is free. If you installed an older version, run `--install` once more to get this behavior. | Plist generation is unit-tested; **not yet run on real macOS machines** |
 
 ## HTTP API
 
@@ -80,7 +80,7 @@ Returns runner version and detected compilers. `?refresh=1` re-probes (picks up 
 
 ```sh
 curl "http://127.0.0.1:7324/health?refresh=1"
-# {"status":"ok","version":"0.3.0","platform":"win32","arch":"x64","compilers":{"java":{...},"cpp":{...}}}
+# {"status":"ok","version":"0.4.0","platform":"win32","arch":"x64","compilers":{"java":{...},"cpp":{...}}}
 ```
 
 ### `POST /run` (one input)
@@ -95,7 +95,7 @@ curl -X POST http://127.0.0.1:7324/run -H "Content-Type: application/json" \
 
 ### `POST /judge` (compile once, run 1 to 50 inputs)
 
-Body: `language` (`"java"` or `"cpp"`), `code`, `inputs` (array of 1 to 50 strings), optional `timeLimitMs`, optional `memoryLimitMb` (clamped 32 to 1024, default 256). `memoryLimitMb` limits the Java heap. For C++ `judge()` does not enforce it, see [Memory](#memory).
+Body: `language` (`"java"` or `"cpp"`), `code`, `inputs` (array of 1 to 50 strings), optional `timeLimitMs`, optional `memoryLimitMb` (clamped 32 to 1024, default 256). `memoryLimitMb` limits the Java heap. For C++ `judge()` does not enforce it unless `memoryGuard` is on (the student runner turns it on), see [Memory](#memory).
 
 ```sh
 curl -X POST http://127.0.0.1:7324/judge -H "Content-Type: application/json" \
@@ -111,7 +111,7 @@ curl -X POST http://127.0.0.1:7324/judge -H "Content-Type: application/json" \
 | `maxDurationMs` | slowest run |
 | `stderr` | compiler output, runtime stderr, or a limit message (time, memory, output) |
 | `exitCode` | process exit code (`124` on time-out) |
-| `outputTruncated` | `true` when a run printed more than the output limit, else `false` |
+| `outputTruncated` | `true` when a run printed more to stdout than the output limit, else `false` |
 
 A run that prints more to stdout than its share of the 1 MB output limit (at least 64 KB) is stopped. The result is `runtime_error` with `outputTruncated: true` and an `Output limit exceeded` message in `stderr`.
 
@@ -129,7 +129,7 @@ const compilers = await getCompilers();
 const r = await judge({ language: 'cpp', code, inputs: ['1\n'], timeLimitMs: 1000, compilers });
 ```
 
-`judge()` also accepts `env` (the environment for child processes; omit to inherit), `maxOutputBytes` and `signal` (an `AbortSignal`; after abort the result is `runtime_error` with `stderr` `Cancelled`). `techx-runner/compiler-discovery.mjs` exports `detectCompilers`.
+`judge()` also accepts `env` (the environment for child processes; omit to inherit), `maxOutputBytes`, `memoryGuard` (`true` stops a program that uses more than the memory limit plus 256 MB; off by default, the student runner turns it on) and `signal` (an `AbortSignal`; after abort the result is `runtime_error` with `stderr` `Cancelled`). `techx-runner/compiler-discovery.mjs` exports `detectCompilers`.
 
 ## Configuration
 
@@ -156,7 +156,7 @@ Figures measured on Windows while developing the TechX platform (not a benchmark
 - Idle runner: about 27 to 31 MB private memory.
 - A Java run: about 55 MB with `-Xms16m` (the default initial heap commits about 300 MB).
 - Student Java runs with `-Xms16m -Xmx<limit>m -Xss32m -XX:+UseSerialGC -Dfile.encoding=UTF-8`.
-- `memoryLimitMb` limits the Java heap. For C++ `judge()` does not enforce it: the student runner stops a program at the limit plus 256 MB (the memory guard below), and the verifier must rely on its container limit.
+- `memoryLimitMb` limits the Java heap. For C++ `judge()` does not enforce it unless `memoryGuard` is on: the student runner turns it on (see the memory guard below), and the verifier must rely on its container limit.
 - `javac` runs with `-J-Xmx256m -J-XX:+UseSerialGC -J-XX:TieredStopAtLevel=1 -encoding UTF-8`, plus `--release 21` when the installed JDK is newer than 21.
 - Memory guard (student runner only, not the verifier): while a program runs, the runner stops it when it uses more than the memory limit plus 256 MB. The result is `runtime_error` with a memory message. On Windows and Linux the runner watches the drop in the machine's free RAM (Node cannot read a child's memory there), so a large allocation by another app at the same moment also counts. On macOS it reads the program's RSS with `ps`.
 - C++ is built with `-O2 -Wall -std=<best of c++20/17/14>`, plus `-static` on Windows (avoids a mismatched `libstdc++-6.dll` from another toolchain on PATH).
@@ -178,7 +178,7 @@ To add a new major: install it, run the tests, append it to `tested` in the JSON
 
 ```sh
 npm install
-npm test            # vitest; starts servers on ports 7393 to 7399; needs a JDK and g++ for the execution tests
+npm test            # vitest; starts servers on ports 7392 to 7399; needs a JDK and g++ for the execution tests
 npm pack --dry-run
 ```
 
