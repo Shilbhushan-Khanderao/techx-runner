@@ -18,11 +18,12 @@ const TEST_PORT = 7399;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 
 // Raw request: fetch manages the Sec-Fetch-* headers itself
-const rawGet = (port, headers) => new Promise((resolve, reject) => {
-  const req = http.request({ host: '127.0.0.1', port, path: '/health', headers }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+const rawRequest = (method, path, port, headers, body) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
   req.on('error', reject);
-  req.end();
+  req.end(body);
 });
+const rawGet = (port, headers) => rawRequest('GET', '/health', port, headers);
 
 describe('Local Student Execution Bridge (D-02, JUDGE-09)', () => {
   let server;
@@ -200,9 +201,18 @@ int main() {
     expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'cross-site', Origin: 'https://shilbhushan-khanderao.github.io' })).toBe(200);
     // curl and the verifier send neither header
     expect(await rawGet(TEST_PORT, {})).toBe(200);
+    // Every method and route, not only GET /health
+    expect(await rawRequest('POST', '/run', TEST_PORT, { 'Sec-Fetch-Site': 'cross-site' }, JSON.stringify({ language: 'cpp', code: 'int main(){return 0;}' }))).toBe(403);
   });
 
-  it('TECHX_ALLOWED_ORIGINS adds a dev origin back', async () => {
+  it('with no Origin, accepts only Sec-Fetch-Site none and same-origin', async () => {
+    // A page on another localhost port is same-site with the runner
+    expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'same-site' })).toBe(403);
+    expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'none' })).toBe(200);
+    expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'same-origin' })).toBe(200);
+  });
+
+  it('TECHX_ALLOWED_ORIGINS replaces the default list', async () => {
     process.env.TECHX_ALLOWED_ORIGINS = 'http://localhost:5173';
     let dev;
     try {
@@ -448,6 +458,21 @@ describe('0.3.3 fixes', () => {
       await new Promise((resolve) => server.close(() => resolve()));
     }
   }, 120_000);
+
+  it('does not count refused requests as activity', async () => {
+    const server = await startServer(7392, { idleExitMs: 600 });
+    const knock = setInterval(() => { rawRequest('POST', '/run', 7392, { Origin: 'https://evil.example' }).catch(() => {}); }, 100);
+    let giveUp;
+    try {
+      const idle = new Promise((resolve) => server.once('idle', () => resolve('idle')));
+      const late = new Promise((resolve) => { giveUp = setTimeout(() => resolve('still alive'), 5000); });
+      expect(await Promise.race([idle, late])).toBe('idle');
+    } finally {
+      clearTimeout(giveUp);
+      clearInterval(knock);
+      await new Promise((resolve) => server.close(() => resolve()));
+    }
+  }, 30_000);
 
   it('stops a program that eats RAM when the memory guard is on, and leaves the guard off by default', async () => {
     // Random fill: macOS compresses pages of one repeated byte, and those barely lower free RAM

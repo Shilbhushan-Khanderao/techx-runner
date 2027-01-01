@@ -317,8 +317,6 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
   let running = 0;
 
   const server = http.createServer(async (req, res) => {
-    // An open TechX tab polls /health every few seconds: only real work counts as activity
-    if (!req.url.startsWith('/health')) lastActivity = Date.now();
     const deny = (message) => {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: message }));
@@ -329,12 +327,13 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
       return deny('Access denied: local loopback only');
     }
 
-    // No-CORS requests (an <img> on another website) carry no Origin, but browsers mark them cross-site
-    if (req.headers.origin === undefined && req.headers['sec-fetch-site'] === 'cross-site') {
+    // No-CORS requests (an <img> on another website) carry no Origin, but browsers mark them cross-site,
+    // or same-site for a page on another localhost port. curl and the verifier send no Sec-Fetch-Site.
+    if (req.headers.origin === undefined && !['none', 'same-origin'].includes(req.headers['sec-fetch-site'] ?? 'none')) {
       return deny('Access denied: cross-site request');
     }
 
-    // Browsers always send Origin on cross-site requests. Refuse before doing any work, so a
+    // Browsers send Origin on every cross-site POST and CORS request. Refuse before doing any work, so a
     // "simple" cross-site POST cannot execute code even though CORS would hide the response.
     const origin = req.headers.origin;
     if (origin !== undefined) {
@@ -347,6 +346,10 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.setHeader('Access-Control-Allow-Private-Network', 'true');
     }
+
+    // Refused requests do not keep an on-demand runner alive. Nor does /health: an open TechX tab
+    // polls it every few seconds, and only real work counts as activity
+    if (!req.url.startsWith('/health')) lastActivity = Date.now();
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
