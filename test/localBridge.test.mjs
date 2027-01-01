@@ -17,6 +17,13 @@ public class Main {
 const TEST_PORT = 7399;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 
+// Raw request: fetch manages the Sec-Fetch-* headers itself
+const rawGet = (port, headers) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port, path: '/health', headers }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+  req.on('error', reject);
+  req.end();
+});
+
 describe('Local Student Execution Bridge (D-02, JUDGE-09)', () => {
   let server;
 
@@ -165,9 +172,9 @@ int main() {
   });
 
   it('allows the TechX origin and echoes it (no wildcard)', async () => {
-    const res = await fetch(`${BASE_URL}/health`, { headers: { Origin: 'http://localhost:5173' } });
+    const res = await fetch(`${BASE_URL}/health`, { headers: { Origin: 'https://shilbhushan-khanderao.github.io' } });
     expect(res.status).toBe(200);
-    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173');
+    expect(res.headers.get('access-control-allow-origin')).toBe('https://shilbhushan-khanderao.github.io');
   });
 
   it('rejects a spoofed Host header such as localhost.evil.com', async () => {
@@ -180,6 +187,35 @@ int main() {
       req.end();
     });
     expect(status).toBe(403);
+  });
+
+  it('refuses dev origins by default', async () => {
+    const res = await fetch(`${BASE_URL}/health`, { headers: { Origin: 'http://localhost:5173' } });
+    expect(res.status).toBe(403);
+  });
+
+  it('refuses a cross-site request that carries no Origin (an <img> on another website)', async () => {
+    expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'cross-site' })).toBe(403);
+    // The real web app is cross-site too, but it sends its allowed Origin
+    expect(await rawGet(TEST_PORT, { 'Sec-Fetch-Site': 'cross-site', Origin: 'https://shilbhushan-khanderao.github.io' })).toBe(200);
+    // curl and the verifier send neither header
+    expect(await rawGet(TEST_PORT, {})).toBe(200);
+  });
+
+  it('TECHX_ALLOWED_ORIGINS adds a dev origin back', async () => {
+    process.env.TECHX_ALLOWED_ORIGINS = 'http://localhost:5173';
+    let dev;
+    try {
+      dev = await startServer(7393);
+    } finally {
+      delete process.env.TECHX_ALLOWED_ORIGINS;
+    }
+    try {
+      expect(await rawGet(7393, { Origin: 'http://localhost:5173' })).toBe(200);
+      expect(await rawGet(7393, { Origin: 'https://shilbhushan-khanderao.github.io' })).toBe(403);
+    } finally {
+      await new Promise((resolve) => dev.close(() => resolve()));
+    }
   });
 
   it('POST /run compiles the default Java template (public class Main)', async () => {

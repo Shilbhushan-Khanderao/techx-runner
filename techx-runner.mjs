@@ -23,14 +23,9 @@ const MAX_OUTPUT_BYTES = 1024 * 1024; // 1MB stdout/stderr cap per run (shared a
 const MEMORY_GUARD_SLACK_MB = 256;
 
 // Web origins allowed to talk to the runner. Any other website a student visits is refused,
-// otherwise it could run native code on this machine. Override with TECHX_ALLOWED_ORIGINS=a,b
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://shilbhushan-khanderao.github.io',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-  'http://localhost:4173',
-  'http://127.0.0.1:4173',
-];
+// otherwise it could run native code on this machine. Production only: a local front end needs
+// TECHX_ALLOWED_ORIGINS=a,b (which replaces this list).
+const DEFAULT_ALLOWED_ORIGINS = ['https://shilbhushan-khanderao.github.io'];
 
 /** Kills the child and everything it spawned (java/solution.exe included) on every OS. */
 export function killProcessTree(child) {
@@ -310,6 +305,11 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
     // Exact Host match prevents DNS rebinding (T-6-01)
     if (!allowedHosts.includes((req.headers.host || '').toLowerCase())) {
       return deny('Access denied: local loopback only');
+    }
+
+    // No-CORS requests (an <img> on another website) carry no Origin, but browsers mark them cross-site
+    if (req.headers.origin === undefined && req.headers['sec-fetch-site'] === 'cross-site') {
+      return deny('Access denied: cross-site request');
     }
 
     // Browsers always send Origin on cross-site requests. Refuse before doing any work, so a
