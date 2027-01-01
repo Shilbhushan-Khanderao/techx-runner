@@ -367,8 +367,8 @@ describe('On-demand start and idle exit', () => {
     const plist = launchdPlist('/usr/local/bin/node', '/Users/a&b/cli.mjs', { PATH: '/usr/bin' });
     expect(plist).toContain('<string>/Users/a&amp;b/cli.mjs</string>');
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
-    // macOS cannot start it on demand, so it stays up instead of exiting when idle
-    expect(plist).toContain('<key>KeepAlive</key><true/>');
+    // Restart after a crash, not after exit 0 (port already taken): no respawn loop
+    expect(plist).toContain('<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>');
     expect(plist).not.toContain('--idle-exit');
     expect(plist).not.toContain('JAVA_HOME');
   });

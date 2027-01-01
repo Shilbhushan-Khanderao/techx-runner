@@ -6,6 +6,7 @@
 //   techx-runner --uninstall      undo --install
 //   techx-runner --idle-exit 15   exit after 15 minutes without requests (used by --install)
 //   techx-runner --version
+//   techx-runner --help
 
 // Checked before importing anything newer, so an old Node prints a clear message instead of a syntax error
 const nodeMajor = Number(process.versions.node.split('.')[0]);
@@ -17,6 +18,24 @@ if (nodeMajor < 18) {
 const args = process.argv.slice(2);
 const has = (name) => args.includes(name);
 const valueOf = (name) => args[args.indexOf(name) + 1];
+
+const USAGE = `Usage:
+  techx-runner                  start in this terminal
+  techx-runner --install        start by itself from now on (no terminal needed), current user only
+  techx-runner --uninstall      undo --install
+  techx-runner --idle-exit 15   exit after 15 minutes without requests (used by --install)
+  techx-runner --version
+  techx-runner --help`;
+const KNOWN = ['--install', '--uninstall', '--idle-exit', '--version', '-v', '--help', '-h'];
+const unknown = args.find((a) => a.startsWith('-') && !KNOWN.includes(a));
+if (unknown) {
+  console.error(`Unknown option: ${unknown}\n${USAGE}`);
+  process.exit(1);
+}
+if (has('--help') || has('-h')) {
+  console.log(USAGE);
+  process.exit(0);
+}
 
 if (has('--install') || has('--uninstall')) {
   const { install, uninstall } = await import('./install.mjs');

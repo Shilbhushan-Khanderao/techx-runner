@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { copyToHome } from '../install.mjs';
 
 describe('--install from npx', () => {
@@ -21,5 +22,18 @@ describe('--install from npx', () => {
     } finally {
       fs.rmSync(to, { recursive: true, force: true });
     }
+  });
+});
+
+describe('CLI options', () => {
+  const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url));
+  it('prints usage for --help and refuses unknown options, without starting a server', () => {
+    const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8', timeout: 10_000 });
+    expect(help.status).toBe(0);
+    expect(help.stdout).toContain('--uninstall');
+    const bad = spawnSync(process.execPath, [cli, '--bogus'], { encoding: 'utf8', timeout: 10_000 });
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toContain('Unknown option: --bogus');
+    expect(bad.stderr).toContain('--install');
   });
 });
