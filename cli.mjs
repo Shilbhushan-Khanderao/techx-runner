@@ -29,13 +29,13 @@ if (has('--install') || has('--uninstall')) {
   }
 }
 
-const { startServer, getCompilers, RUNNER_VERSION } = await import('./techx-runner.mjs');
+const { startServer, getCompilers, RUNNER_VERSION, DEFAULT_PORT } = await import('./techx-runner.mjs');
 if (has('--version') || has('-v')) {
   console.log(RUNNER_VERSION);
   process.exit(0);
 }
 
-const port = Number(process.env.PORT) || 7324;
+const port = Number(process.env.PORT) || DEFAULT_PORT;
 const idleMinutes = has('--idle-exit') ? Number(valueOf('--idle-exit')) || 15 : 0;
 // systemd socket activation passes the already-listening socket as fd 3
 const fd = process.env.LISTEN_FDS === '1' && Number(process.env.LISTEN_PID) === process.pid ? 3 : undefined;

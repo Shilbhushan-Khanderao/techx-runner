@@ -12,14 +12,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_PORT } from './techx-runner.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(HERE, 'cli.mjs');
-const FILES = ['cli.mjs', 'install.mjs', 'techx-runner.mjs', 'compiler-discovery.mjs', 'compiler-support.json', 'package.json'];
+// What npm ships (minus the docs), so a new module cannot be left out of the copy
+const FILES = [
+  ...JSON.parse(fs.readFileSync(path.join(HERE, 'package.json'), 'utf8')).files.filter((f) => /\.(mjs|json)$/.test(f)),
+  'package.json',
+];
 const homeDir = () => path.join(os.homedir(), '.techx-runner');
 const NODE = process.execPath;
 const IDLE_MINUTES = 15;
-const PORT = 7324;
 const WINDOWS_KEY = 'HKCU\\Software\\Classes\\techx-runner';
 const LAUNCHD_LABEL = 'in.techx.runner';
 
@@ -37,7 +41,7 @@ export function systemdUnits(node = NODE, cli = CLI, env = process.env) {
   return {
     'techx-runner.socket': [
       '[Unit]', 'Description=TechX runner socket', '',
-      '[Socket]', `ListenStream=127.0.0.1:${PORT}`, '',
+      '[Socket]', `ListenStream=127.0.0.1:${DEFAULT_PORT}`, '',
       '[Install]', 'WantedBy=sockets.target', '',
     ].join('\n'),
     'techx-runner.service': [
@@ -129,13 +133,14 @@ export function listeningPid(netstat, port) {
 
 /** Windows has no service manager here: stop a running runner by its port, after /health proves it is ours. */
 async function stopWindowsRunner() {
+  const port = Number(process.env.PORT) || DEFAULT_PORT;
   try {
-    const health = await fetch(`http://127.0.0.1:${PORT}/health`, { signal: AbortSignal.timeout(3000) });
+    const health = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(3000) });
     if (!(await health.json()).version) return;
   } catch {
     return; // nothing running, or not a TechX runner: leave it alone
   }
-  const pid = listeningPid(run('netstat', ['-ano', '-p', 'TCP']).toString(), PORT);
+  const pid = listeningPid(run('netstat', ['-ano', '-p', 'TCP']).toString(), port);
   if (pid) run('taskkill', ['/pid', String(pid), '/T', '/F']);
 }
 

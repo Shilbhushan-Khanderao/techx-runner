@@ -13,6 +13,8 @@ describe('--install from npx', () => {
       expect(cli).toBe(path.join(to, 'cli.mjs'));
       const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
       expect(execFileSync(process.execPath, [cli, '--version'], { encoding: 'utf8' }).trim()).toBe(pkg.version);
+      for (const f of pkg.files.filter((f) => /\.(mjs|json)$/.test(f))) expect(fs.existsSync(path.join(to, f))).toBe(true);
+      expect(fs.existsSync(path.join(to, 'package.json'))).toBe(true);
       // Running --install again from the copy must not wipe it
       expect(copyToHome(to, to)).toBe(cli);
       expect(fs.statSync(cli).size).toBeGreaterThan(0);

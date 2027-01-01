@@ -9,7 +9,7 @@ import { detectCompilers, COMPILER_POLICY } from './compiler-discovery.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const RUNNER_VERSION = JSON.parse(fs.readFileSync(path.join(HERE, 'package.json'), 'utf8')).version;
-const DEFAULT_PORT = 7324;
+export const DEFAULT_PORT = 7324;
 // Generous: a cold g++ with <bits/stdc++.h> on a slow Windows laptop can take several seconds
 const COMPILE_TIMEOUT_MS = 30000;
 const DEFAULT_RUN_TIMEOUT_MS = 2000;
