@@ -44,8 +44,9 @@ export function killProcessTree(child) {
 /**
  * Spawns a subprocess with timeout, stdin piping, output caps and process-tree kill.
  * env: undefined inherits this process's env (student runner); the verifier passes a stripped env.
+ * signal: an optional AbortSignal; abort kills the process tree.
  */
-function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TIMEOUT_MS, env, maxOutputBytes = MAX_OUTPUT_BYTES, maxMemoryDropBytes = 0 }) {
+function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TIMEOUT_MS, env, maxOutputBytes = MAX_OUTPUT_BYTES, maxMemoryDropBytes = 0, signal }) {
   return new Promise((resolve) => {
     const isWindows = process.platform === 'win32';
     const startTime = Date.now();
@@ -96,9 +97,13 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
         if (!err) tooMuch(Number(out.trim()) * 1024);
       });
     }, 50);
-    const stopTimers = () => {
+    const onAbort = () => killProcessTree(child);
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener('abort', onAbort);
+    const cleanUp = () => {
       clearTimeout(timer);
       if (guard) clearInterval(guard);
+      signal?.removeEventListener('abort', onAbort);
     };
 
     // A program that exits without reading all of stdin makes the write fail with EPIPE.
@@ -124,13 +129,13 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
 
     child.on('close', (code) => {
       finished = true;
-      stopTimers();
+      cleanUp();
       resolve({ exitCode: code ?? (timedOut ? 124 : 1), stdout: stdoutBuffer, stderr: stderrBuffer, durationMs: Date.now() - startTime, timedOut, memoryExceeded, truncated });
     });
 
     child.on('error', (err) => {
       finished = true;
-      stopTimers();
+      cleanUp();
       resolve({ exitCode: 1, stdout: stdoutBuffer, stderr: (stderrBuffer + '\n' + err.message).trim(), durationMs: Date.now() - startTime, timedOut, memoryExceeded, truncated });
     });
   });
@@ -188,9 +193,12 @@ export function runTimeLimit(language, timeLimitMs) {
  * Compiles once, then runs the program on each input in order. Stops at the first runtime error
  * or time-out. Never compares outputs: the caller (Supabase, the verifier) owns the expected ones.
  * status: 'completed' | 'compilation_error' | 'runtime_error' | 'time_limit_exceeded'
+ * signal: an optional AbortSignal; after abort the result is a runtime_error with stderr 'Cancelled'.
  */
-export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb, compilers, env, maxOutputBytes = MAX_OUTPUT_BYTES, memoryGuard = false }) {
+export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb, compilers, env, maxOutputBytes = MAX_OUTPUT_BYTES, memoryGuard = false, signal }) {
   const result = (status, extra) => ({ status, outputs: [], stderr: '', failedIndex: null, maxDurationMs: 0, exitCode: 0, outputTruncated: false, ...extra });
+  const cancelled = () => result('runtime_error', { stderr: 'Cancelled', exitCode: 1 });
+  if (signal?.aborted) return cancelled();
   if (language !== 'java' && language !== 'cpp') {
     return result('compilation_error', { stderr: `Unsupported language: ${language}. Must be 'java' or 'cpp'.`, exitCode: 1 });
   }
@@ -227,7 +235,8 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
       run = { command: path.join(dir, binName), args: [] };
     }
 
-    const compiled = await runProcess({ command: tool.binaryPath, args: compileArgs, cwd: dir, timeoutMs: COMPILE_TIMEOUT_MS, env });
+    const compiled = await runProcess({ command: tool.binaryPath, args: compileArgs, cwd: dir, timeoutMs: COMPILE_TIMEOUT_MS, env, signal });
+    if (signal?.aborted) return cancelled();
     if (compiled.exitCode !== 0) {
       const stderr = compiled.timedOut
         ? `Compilation timed out after ${COMPILE_TIMEOUT_MS / 1000}s`
@@ -240,10 +249,13 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
     let maxDurationMs = 0;
     let last = { stderr: '', exitCode: 0 };
     for (let i = 0; i < inputs.length; i++) {
-      last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes });
+      if (signal?.aborted) return cancelled();
+      last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes, signal });
+      if (signal?.aborted) return cancelled();
       // One retry absorbs start-up spikes (antivirus scanning a new .exe, a busy laptop or lab box):
       // honest code passes the second time, really slow code times out twice
-      if (last.timedOut) last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes });
+      if (last.timedOut) last = await runProcess({ ...run, cwd: dir, input: inputs[i], timeoutMs: limit, env, maxOutputBytes, maxMemoryDropBytes, signal });
+      if (signal?.aborted) return cancelled();
       maxDurationMs = Math.max(maxDurationMs, last.durationMs);
       outputs.push(last.stdout);
       if (last.memoryExceeded) {
@@ -266,19 +278,29 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
   }
 }
 
-let compilersPromise = null;
-/** Probes compilers once and shares the result; refresh forces a new probe. */
-export function getCompilers(refresh = false) {
-  if (refresh || !compilersPromise) {
-    compilersPromise = detectCompilers().then((r) => r.compilers);
-    compilersPromise.catch(() => { compilersPromise = null; });
-  }
-  return compilersPromise;
-}
-
 // One compile/run at a time: a double-click must not start two JVMs side by side on the student's laptop.
 let busy = Promise.resolve();
 const exclusive = (fn) => (busy = busy.then(fn, fn));
+
+let compilersPromise = null;
+let refreshPromise = null;
+const probe = () => detectCompilers().then((r) => r.compilers);
+
+/** Probes compilers once and shares the result. refresh: a new probe, after the run in progress; concurrent refreshes share it. */
+export function getCompilers(refresh = false) {
+  if (refresh) {
+    refreshPromise ??= exclusive(probe)
+      .then((c) => { compilersPromise = Promise.resolve(c); return c; })
+      .finally(() => { refreshPromise = null; });
+    return refreshPromise;
+  }
+  if (!compilersPromise) {
+    const first = probe();
+    compilersPromise = first;
+    first.catch(() => { if (compilersPromise === first) compilersPromise = null; });
+  }
+  return compilersPromise;
+}
 
 /**
  * Creates and starts the local HTTP runner server.
@@ -350,6 +372,9 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
 
     const route = req.method === 'POST' && (parsedUrl.pathname === '/run' || parsedUrl.pathname === '/judge') ? parsedUrl.pathname : null;
     if (route) {
+      // A client that leaves (closed tab, aborted fetch) cancels its run, queued or started
+      const ac = new AbortController();
+      res.on('close', () => { if (!res.writableEnded) ac.abort(); });
       let body = '';
       req.setEncoding('utf8'); // see runProcess: decode across chunk boundaries
       req.on('data', (chunk) => {
@@ -381,6 +406,7 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
             memoryLimitMb: payload.memoryLimitMb,
             compilers,
             memoryGuard: true,
+            signal: ac.signal,
             // One response holds every output: share the cap so a chatty program cannot balloon RAM
             maxOutputBytes: Math.max(64 * 1024, Math.floor(MAX_OUTPUT_BYTES / inputs.length)),
           })).finally(() => {

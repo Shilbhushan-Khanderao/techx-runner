@@ -462,6 +462,20 @@ describe('0.3.3 fixes', () => {
 });
 
 describe('0.4.0 fixes', () => {
+  const PORT = 7393;
+  const URL_ = `http://127.0.0.1:${PORT}`;
+  let server;
+  beforeAll(async () => {
+    server = await startServer(PORT);
+    await fetch(`${URL_}/health`);
+  }, 120000);
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(() => resolve()));
+  });
+  const LOOP = 'int main(){ while (true) {} }';
+  const post = (route, body, signal) =>
+    fetch(`${URL_}${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+
   it('reports output over the limit instead of dropping it silently', async () => {
     const compilers = await getCompilers();
     const print = (n) => `#include <cstdio>\nint main(){ for (int i = 0; i < ${n}; i++) putchar('a'); }`;
@@ -476,5 +490,45 @@ describe('0.4.0 fixes', () => {
     expect(exact.status).toBe('completed');
     expect(exact.outputTruncated).toBe(false);
     expect(exact.outputs[0].length).toBe(65536);
+  }, 60_000);
+
+  it('judge() stops when its signal aborts', async () => {
+    const compilers = await getCompilers();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 1500);
+    const started = Date.now();
+    const r = await judge({ language: 'cpp', code: LOOP, inputs: ['', ''], timeLimitMs: 10000, compilers, signal: ac.signal });
+    expect(r.status).toBe('runtime_error');
+    expect(r.stderr).toBe('Cancelled');
+    expect(Date.now() - started).toBeLessThan(8000);
+  }, 30_000);
+
+  // 50 ms: the client leaves during the compile. 1500 ms: during the run.
+  it.each([50, 1500])('frees the queue when the client disconnects after %i ms', async (delay) => {
+    const ac = new AbortController();
+    const gone = post('/judge', { language: 'cpp', code: LOOP, inputs: ['', '', ''], timeLimitMs: 10000 }, ac.signal).catch(() => {});
+    await new Promise((r) => setTimeout(r, delay));
+    ac.abort();
+    await gone;
+    const started = Date.now();
+    const next = await (await post('/run', { language: 'cpp', code: 'int main(){ return 0; }', input: '' })).json();
+    expect(next.status).toBe('accepted');
+    expect(Date.now() - started).toBeLessThan(6000); // without the fix: 20 s (10 s limit, retried once)
+  }, 40_000);
+
+  it('re-probes one at a time, after the run in progress, while plain /health stays instant', async () => {
+    const sleeper = '#include <thread>\nint main(){ std::this_thread::sleep_for(std::chrono::milliseconds(1500)); }';
+    const run = post('/run', { language: 'cpp', code: sleeper, input: '', timeLimitMs: 5000 });
+    await new Promise((r) => setTimeout(r, 100));
+    const order = [];
+    run.then(() => order.push('run'));
+    const refreshes = Promise.all([1, 2, 3].map(() => fetch(`${URL_}/health?refresh=1`).then((r) => { order.push('refresh'); return r.status; })));
+    const started = Date.now();
+    expect((await fetch(`${URL_}/health`)).status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(await refreshes).toEqual([200, 200, 200]);
+    expect(order[0]).toBe('run');
+    expect(getCompilers(true)).toBe(getCompilers(true)); // concurrent refreshes share one probe
+    await getCompilers(true);
   }, 60_000);
 });
