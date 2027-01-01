@@ -1,5 +1,5 @@
 {
-  "_howToUpdate": "Single source of truth for which compilers TechX accepts. When a new JDK/GCC/Clang major ships: install it, run `npm run compilers:check` and the sample + verifier tests, then add the major to `tested`. Below `min` = refused with an install hint. Above the highest tested = allowed with a warning. java.release = the JDK major the verifier runs; newer student JDKs compile with --release <it> so they see the verifier's errors. Change it together with the verifier image. Verifier server should stay on a `tested` version.",
+  "_howToUpdate": "Single source of truth for which compilers TechX accepts. When a new JDK/GCC/Clang major ships: install it, run `npm test`, then add the major to `tested`. Below `min` = refused with an install hint. Above the highest tested = allowed with a warning. java.release = the JDK major the verifier runs; newer student JDKs compile with --release <it> so they see the verifier's errors. Change it together with the verifier image. Verifier server should stay on a `tested` version.",
   "reviewedOn": "2026-10-01",
   "java": {
     "min": 11,

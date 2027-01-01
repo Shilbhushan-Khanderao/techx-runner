@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyCompiler, majorOf, COMPILER_POLICY } from '../compiler-discovery.mjs';
+import { classifyCompiler, cppBinaryNames, majorOf, COMPILER_POLICY } from '../compiler-discovery.mjs';
 
 describe('Compiler support policy (compiler-support.json)', () => {
   it('parses Java and gcc version strings into a major', () => {
@@ -31,5 +31,14 @@ describe('Compiler support policy (compiler-support.json)', () => {
       expect([...r.tested].sort((a, b) => a - b)).toEqual(r.tested);
     }
     expect(COMPILER_POLICY.reviewedOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('searches for every tested gcc and clang major by its versioned name', () => {
+    const names = cppBinaryNames();
+    expect(names.slice(0, 3)).toEqual(['g++', 'clang++', 'c++']);
+    for (const n of COMPILER_POLICY.cpp.gcc.tested) expect(names).toContain(`g++-${n}`);
+    for (const n of COMPILER_POLICY.cpp.clang.tested) expect(names).toContain(`clang++-${n}`);
+    expect(names).toContain('x86_64-w64-mingw32-g++');
+    expect(names.indexOf('g++-16')).toBeLessThan(names.indexOf('g++-9')); // newest first
   });
 });

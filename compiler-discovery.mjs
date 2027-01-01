@@ -76,8 +76,7 @@ function findExecutable(binaryName) {
       'C:\\MinGW\\bin',
       'C:\\msys64\\ucrt64\\bin', // the MSYS2 toolchain TechX's install steps use
       'C:\\msys64\\mingw64\\bin',
-      'C:\\Program Files\\LLVM\\bin',
-      'C:\\Program Files\\Java'
+      'C:\\Program Files\\LLVM\\bin'
     ];
     for (const base of commonWinDirs) {
       const fullPath = path.join(base, nameWithExt);
@@ -162,7 +161,7 @@ export async function probeJavac(javacPath, timeoutMs = 10000) {
   }
 }
 
-/** Uses the override (TECHX_JAVA / --java) if it works, else the best JDK found (tested > untested, newest first). */
+/** Uses the override (TECHX_JAVA) if it works, else the best JDK found (tested > untested, newest first). */
 async function probeJava(customJava) {
   const override = customJava || process.env.TECHX_JAVA;
   if (override && fs.existsSync(override)) {
@@ -252,9 +251,14 @@ const cppOrder = (a, b) =>
   familyRank(b.flavor) - familyRank(a.flavor) ||
   (b.major ?? 0) - (a.major ?? 0);
 
+/** Names to search for on PATH: unversioned first, then every tested major, newest first. */
+export function cppBinaryNames() {
+  const versioned = (name, { tested }) => [...tested].reverse().map((n) => `${name}-${n}`);
+  return ['g++', 'clang++', 'c++', ...versioned('g++', POLICY.cpp.gcc), ...versioned('clang++', POLICY.cpp.clang), 'x86_64-w64-mingw32-g++'];
+}
+
 /** Probes every C++ compiler found; the best one that really builds and runs a program wins. */
 async function probeCpp(customCpp, customFlags) {
-  const names = ['g++', 'clang++', 'c++', ...[16, 15, 14, 13, 12, 11, 10, 9].map((n) => `g++-${n}`), ...[18, 17, 16, 15, 14].map((n) => `clang++-${n}`), 'x86_64-w64-mingw32-g++'];
   const override = customCpp || process.env.TECHX_CXX || process.env.CXX;
   const seen = new Set();
   const paths = [];
@@ -266,7 +270,7 @@ async function probeCpp(customCpp, customFlags) {
     paths.push({ p, pinned });
   };
   if (override && fs.existsSync(override)) add(override, true);
-  for (const name of names) {
+  for (const name of cppBinaryNames()) {
     const found = findExecutable(name);
     if (found) add(found);
   }
@@ -317,7 +321,7 @@ export async function detectCompilers(options = {}) {
   };
 }
 
-// Allow direct CLI invocation: node scripts/compiler-discovery.mjs
+// Allow direct CLI invocation: node compiler-discovery.mjs
 if (process.argv[1] && process.argv[1].endsWith('compiler-discovery.mjs')) {
   detectCompilers().then((res) => {
     console.log(JSON.stringify(res, null, 2));
