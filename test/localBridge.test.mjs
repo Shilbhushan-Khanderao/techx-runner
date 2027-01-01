@@ -518,6 +518,23 @@ describe('0.4.0 fixes', () => {
     expect(exact.outputs[0].length).toBe(65536);
   }, 60_000);
 
+  it('stops an endless printer at the output limit, not at the time limit', async () => {
+    const compilers = await getCompilers();
+    const r = await judge({ language: 'cpp', code: "#include <cstdio>\nint main(){ for(;;) putchar('a'); }", inputs: [''], timeLimitMs: 5000, compilers, maxOutputBytes: 65536 });
+    expect(r.status).toBe('runtime_error');
+    expect(r.outputTruncated).toBe(true);
+    expect(r.maxDurationMs).toBeLessThan(3000);
+  }, 60_000);
+
+  it('judge() does no work when its signal is already aborted', async () => {
+    const started = Date.now();
+    // No compilers: going past the signal check would give a compilation_error
+    const r = await judge({ language: 'cpp', code: LOOP, inputs: [''], compilers: {}, signal: AbortSignal.abort() });
+    expect(r.status).toBe('runtime_error');
+    expect(r.stderr).toBe('Cancelled');
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('judge() stops when its signal aborts', async () => {
     const compilers = await getCompilers();
     const ac = new AbortController();
@@ -554,6 +571,7 @@ describe('0.4.0 fixes', () => {
     expect(Date.now() - started).toBeLessThan(500);
     expect(await refreshes).toEqual([200, 200, 200]);
     expect(order[0]).toBe('run');
+    expect((await (await run).json()).status).toBe('accepted');
     expect(getCompilers(true)).toBe(getCompilers(true)); // concurrent refreshes share one probe
     await getCompilers(true);
   }, 60_000);
