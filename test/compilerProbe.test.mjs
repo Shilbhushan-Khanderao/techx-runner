@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectCompilers } from '../compiler-discovery.mjs';
+import { detectCompilers, probeJavac } from '../compiler-discovery.mjs';
 
 // Each test probes javac/g++ for real: CI runners (cold JVM, several test files at once) need far more than 5 s
 describe('Flexible Compiler Discovery Engine (D-01, JUDGE-09)', { timeout: 60_000 }, () => {
@@ -62,4 +62,29 @@ describe('Tools folder from the TechX install script', () => {
       fs.rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+describe('javac probe', () => {
+  // Shell-script stand-ins for javac: POSIX only
+  it.skipIf(process.platform === 'win32')('gives up on a javac that hangs, and refuses one with no java beside it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'techx-fakejdk-'));
+    try {
+      // exec: the shell becomes sleep, so the timeout kill closes the pipes at once
+      fs.writeFileSync(path.join(dir, 'javac'), '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, 'java'), '#!/bin/sh\n', { mode: 0o755 });
+      const started = Date.now();
+      const hung = await probeJavac(path.join(dir, 'javac'), 300);
+      expect(hung.available).toBe(false);
+      expect(hung.error).toMatch(/Failed to execute javac/);
+      expect(Date.now() - started).toBeLessThan(5000);
+
+      fs.rmSync(path.join(dir, 'java'));
+      const lonely = await probeJavac(path.join(dir, 'javac'), 300);
+      expect(lonely.available).toBe(false);
+      expect(lonely.runtimePath).toBeNull();
+      expect(lonely.error).toMatch(/No java runtime next to/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 40_000);
 });

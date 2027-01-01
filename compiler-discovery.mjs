@@ -132,12 +132,14 @@ export function collectJavacPaths(customJava, home) {
   return [...found];
 }
 
-async function probeJavac(javacPath) {
-  const binDir = path.dirname(javacPath);
-  const runtimeCandidate = path.join(binDir, process.platform === 'win32' ? 'java.exe' : 'java');
-  const runtimePath = fs.existsSync(runtimeCandidate) ? runtimeCandidate : findExecutable('java') || javacPath;
+export async function probeJavac(javacPath, timeoutMs = 10000) {
+  const runtimePath = path.join(path.dirname(javacPath), process.platform === 'win32' ? 'java.exe' : 'java');
+  // No java from elsewhere: it may be another version than this javac
+  if (!fs.existsSync(runtimePath)) {
+    return { available: false, binaryPath: javacPath, runtimePath: null, version: null, major: null, vendor: null, tier: 'unsupported', warnings: [], id: null, error: `No java runtime next to ${javacPath}. ${POLICY.java.installHint}` };
+  }
   try {
-    const { stdout, stderr } = await execFileAsync(javacPath, ['-version']);
+    const { stdout, stderr } = await execFileAsync(javacPath, ['-version'], { timeout: timeoutMs, windowsHide: true });
     const output = (stdout || stderr || '').trim();
     const match = output.match(/javac\s+([\d._]+)/i);
     const version = match ? match[1] : output.split('\n')[0] || 'detected';
@@ -167,7 +169,7 @@ async function probeJava(customJava) {
     const pinned = await probeJavac(override);
     if (pinned.available) return pinned;
   }
-  const probes = await Promise.all(collectJavacPaths(customJava).map(probeJavac));
+  const probes = await Promise.all(collectJavacPaths(customJava).map((p) => probeJavac(p)));
   if (probes.length === 0) {
     return { available: false, binaryPath: null, runtimePath: null, version: null, major: null, vendor: null, tier: 'unsupported', warnings: [], id: null, error: `Java compiler (javac) not found in PATH or JAVA_HOME. ${POLICY.java.installHint}` };
   }
