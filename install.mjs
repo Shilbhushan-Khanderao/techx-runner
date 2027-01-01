@@ -100,7 +100,7 @@ export function install() {
     case 'win32':
       run('reg', ['add', WINDOWS_KEY, '/ve', '/d', 'URL:TechX Runner', '/f']);
       run('reg', ['add', WINDOWS_KEY, '/v', 'URL Protocol', '/d', '', '/f']);
-      run('reg', ['add', `${WINDOWS_KEY}\\shell\\open\\command`, '/ve', '/d', windowsCommand(), '/f']);
+      run('reg', ['add', `${WINDOWS_KEY}\\shell\\open\\command`, '/ve', '/d', windowsCommand(NODE, cli), '/f']);
       return 'Installed. TechX now starts the runner when you open a problem. When the browser asks to open "techx-runner", tick "Always allow".';
     case 'linux': {
       fs.mkdirSync(systemdDir(), { recursive: true });

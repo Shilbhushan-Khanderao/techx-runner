@@ -356,11 +356,17 @@ export function startServer(port = DEFAULT_PORT, { fd, idleExitMs = 0 } = {}) {
       return res.end();
     }
 
-    const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
     const sendJson = (status, data) => {
       res.writeHead(status, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(data));
     };
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    } catch {
+      // "GET //" and similar: unhandled, this throw would end the whole runner process
+      return sendJson(400, { error: 'Bad request URL' });
+    }
 
     if (req.method === 'GET' && parsedUrl.pathname === '/health') {
       // ?refresh=1 re-probes, so a JDK installed after the runner started is picked up

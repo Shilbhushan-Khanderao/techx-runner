@@ -119,7 +119,7 @@ If the client closes the connection before the response (closed tab, aborted `fe
 
 A timed-out input is retried once before being reported, to absorb start-up spikes (for example antivirus scanning a new `.exe`). Java class names need not be `Main`: the public class names the file, the class declaring `main()` is run, and a `package` line is honoured.
 
-Errors: `400` bad payload, `403` Host, Origin or cross-site request refused, `404` unknown route, `413` body too large, `500` internal error.
+Errors: `400` bad payload or request URL, `403` Host, Origin or cross-site request refused, `404` unknown route, `413` body too large, `500` internal error.
 
 ### Use as a library
 

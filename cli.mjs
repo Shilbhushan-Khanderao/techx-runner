@@ -27,7 +27,8 @@ const USAGE = `Usage:
   techx-runner --version
   techx-runner --help`;
 const KNOWN = ['--install', '--uninstall', '--idle-exit', '--version', '-v', '--help', '-h'];
-const unknown = args.find((a) => a.startsWith('-') && !KNOWN.includes(a));
+// Bare words too ("techx-runner help" must not start a server); the value after --idle-exit is fine
+const unknown = args.find((a, i) => !KNOWN.includes(a) && args[i - 1] !== '--idle-exit');
 if (unknown) {
   console.error(`Unknown option: ${unknown}\n${USAGE}`);
   process.exit(1);

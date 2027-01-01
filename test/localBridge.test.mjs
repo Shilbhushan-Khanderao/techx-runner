@@ -178,6 +178,11 @@ int main() {
     expect(res.headers.get('access-control-allow-origin')).toBe('https://shilbhushan-khanderao.github.io');
   });
 
+  it('answers 400 to a request URL it cannot parse, and keeps running', async () => {
+    expect(await rawRequest('GET', '//', TEST_PORT, {})).toBe(400);
+    expect(await rawGet(TEST_PORT, {})).toBe(200);
+  }, 10000);
+
   it('rejects a spoofed Host header such as localhost.evil.com', async () => {
     const status = await new Promise((resolve, reject) => {
       const req = http.request(

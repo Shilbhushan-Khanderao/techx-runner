@@ -45,4 +45,12 @@ describe('CLI options', () => {
     expect(bad.stderr).toContain('Unknown option: --bogus');
     expect(bad.stderr).toContain('--install');
   });
+
+  it('refuses bare words too, but accepts the value after --idle-exit', () => {
+    const word = spawnSync(process.execPath, [cli, 'help'], { encoding: 'utf8', timeout: 10_000 });
+    expect(word.status).toBe(1);
+    expect(word.stderr).toContain('Unknown option: help');
+    const value = spawnSync(process.execPath, [cli, '--idle-exit', '15', '--help'], { encoding: 'utf8', timeout: 10_000 });
+    expect(value.status).toBe(0);
+  });
 });
