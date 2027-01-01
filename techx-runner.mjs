@@ -58,6 +58,7 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
     let stderrBuffer = '';
     let timedOut = false;
     let memoryExceeded = false;
+    let truncated = false;
     let finished = false;
 
     let child;
@@ -74,7 +75,7 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
     }
 
     const timer = setTimeout(() => {
-      timedOut = true;
+      timedOut = !truncated; // a slow kill must not turn "too much output" into a time-out
       if (!finished) killProcessTree(child);
     }, timeoutMs);
 
@@ -114,7 +115,13 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
     child.stderr.setEncoding('utf8');
 
     child.stdout.on('data', (data) => {
-      if (stdoutBuffer.length < maxOutputBytes) stdoutBuffer += data;
+      if (truncated) return;
+      stdoutBuffer += data;
+      if (stdoutBuffer.length > maxOutputBytes) {
+        stdoutBuffer = stdoutBuffer.slice(0, maxOutputBytes);
+        truncated = true;
+        killProcessTree(child);
+      }
     });
     child.stderr.on('data', (data) => {
       if (stderrBuffer.length < maxOutputBytes) stderrBuffer += data;
@@ -123,13 +130,13 @@ function runProcess({ command, args, cwd, input = '', timeoutMs = DEFAULT_RUN_TI
     child.on('close', (code) => {
       finished = true;
       stopTimers();
-      resolve({ exitCode: code ?? (timedOut ? 124 : 1), stdout: stdoutBuffer, stderr: stderrBuffer, durationMs: Date.now() - startTime, timedOut, memoryExceeded });
+      resolve({ exitCode: code ?? (timedOut ? 124 : 1), stdout: stdoutBuffer, stderr: stderrBuffer, durationMs: Date.now() - startTime, timedOut, memoryExceeded, truncated });
     });
 
     child.on('error', (err) => {
       finished = true;
       stopTimers();
-      resolve({ exitCode: 1, stdout: stdoutBuffer, stderr: (stderrBuffer + '\n' + err.message).trim(), durationMs: Date.now() - startTime, timedOut, memoryExceeded });
+      resolve({ exitCode: 1, stdout: stdoutBuffer, stderr: (stderrBuffer + '\n' + err.message).trim(), durationMs: Date.now() - startTime, timedOut, memoryExceeded, truncated });
     });
   });
 }
@@ -188,7 +195,7 @@ export function runTimeLimit(language, timeLimitMs) {
  * status: 'completed' | 'compilation_error' | 'runtime_error' | 'time_limit_exceeded'
  */
 export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb, compilers, env, maxOutputBytes = MAX_OUTPUT_BYTES, memoryGuard = false }) {
-  const result = (status, extra) => ({ status, outputs: [], stderr: '', failedIndex: null, maxDurationMs: 0, exitCode: 0, ...extra });
+  const result = (status, extra) => ({ status, outputs: [], stderr: '', failedIndex: null, maxDurationMs: 0, exitCode: 0, outputTruncated: false, ...extra });
   if (language !== 'java' && language !== 'cpp') {
     return result('compilation_error', { stderr: `Unsupported language: ${language}. Must be 'java' or 'cpp'.`, exitCode: 1 });
   }
@@ -249,6 +256,9 @@ export async function judge({ language, code, inputs, timeLimitMs, memoryLimitMb
       }
       if (last.timedOut) {
         return result('time_limit_exceeded', { outputs, maxDurationMs, failedIndex: i, exitCode: 124, stderr: `Time Limit Exceeded on input ${i + 1} (${limit}ms)` });
+      }
+      if (last.truncated) {
+        return result('runtime_error', { outputs, maxDurationMs, failedIndex: i, exitCode: 1, outputTruncated: true, stderr: `Output limit exceeded on input ${i + 1}: the program printed more than ${Math.floor(maxOutputBytes / 1024)} KB.` });
       }
       if (last.exitCode !== 0) {
         return result('runtime_error', { outputs, maxDurationMs, failedIndex: i, exitCode: last.exitCode, stderr: last.stderr || `Program exited with code ${last.exitCode} on input ${i + 1}` });

@@ -424,3 +424,21 @@ describe('0.3.3 fixes', () => {
     expect(small.status).toBe('completed');
   }, 60_000);
 });
+
+describe('0.4.0 fixes', () => {
+  it('reports output over the limit instead of dropping it silently', async () => {
+    const compilers = await getCompilers();
+    const print = (n) => `#include <cstdio>\nint main(){ for (int i = 0; i < ${n}; i++) putchar('a'); }`;
+    const over = await judge({ language: 'cpp', code: print(65537), inputs: ['', ''], compilers, maxOutputBytes: 65536 });
+    expect(over.status).toBe('runtime_error');
+    expect(over.outputTruncated).toBe(true);
+    expect(over.failedIndex).toBe(0);
+    expect(over.stderr).toBe('Output limit exceeded on input 1: the program printed more than 64 KB.');
+    expect(over.outputs[0].length).toBe(65536);
+    // Exactly at the limit is not over it
+    const exact = await judge({ language: 'cpp', code: print(65536), inputs: [''], compilers, maxOutputBytes: 65536 });
+    expect(exact.status).toBe('completed');
+    expect(exact.outputTruncated).toBe(false);
+    expect(exact.outputs[0].length).toBe(65536);
+  }, 60_000);
+});
